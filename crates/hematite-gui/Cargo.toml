@@ -1,0 +1,21 @@
+[package]
+name = "hematite-gui"
+description = "Desktop front end: game library, launcher, log and inspector"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "hematite-gui"
+path = "src/main.rs"
+
+[dependencies]
+hematite-pe.workspace = true
+hematite-loader.workspace = true
+hematite-kernel.workspace = true
+hematite-package.workspace = true
+eframe = "0.38.0"
+rfd = "0.18.0"
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.2.3"

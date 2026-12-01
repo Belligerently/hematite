@@ -5,6 +5,8 @@ members = [
     "crates/hematite-loader",
     "crates/hematite-kernel",
     "crates/hematite-cli",
+    "crates/hematite-gui",
+    "crates/hematite-package",
 ]
 
 [workspace.package]
@@ -17,6 +19,7 @@ repository = "https://github.com/Belligerently/hematite"
 hematite-pe = { path = "crates/hematite-pe" }
 hematite-loader = { path = "crates/hematite-loader" }
 hematite-kernel = { path = "crates/hematite-kernel" }
+hematite-package = { path = "crates/hematite-package" }
 
 [profile.release]
 debug = 1

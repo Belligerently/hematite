@@ -39,25 +39,11 @@ type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
 /// Accept either an executable or an unpacked package directory.
 fn find_executable(path: &Path) -> Res<PathBuf> {
-    if !path.is_dir() {
-        return Ok(path.to_path_buf());
-    }
-    let manifest = path.join("AppxManifest.xml");
-    let text = std::fs::read_to_string(&manifest)
-        .map_err(|e| format!("{}: {e} (is this an unpacked package?)", manifest.display()))?;
-    let exe = text
-        .split("Executable=\"")
-        .nth(1)
-        .and_then(|rest| rest.split('"').next())
-        .ok_or("AppxManifest.xml has no Executable attribute")?;
-    Ok(path.join(exe.replace('\\', "/")))
+    Ok(hematite_package::open(path)?.executable)
 }
 
 fn resolve(dll: &str, name: &ImportName) -> Option<usize> {
-    match name {
-        ImportName::Name { name, .. } => hematite_kernel::resolve(dll, name),
-        ImportName::Ordinal(o) => hematite_kernel::resolve_ordinal(dll, *o),
-    }
+    hematite_kernel::resolve_import(dll, name)
 }
 
 fn inspect(path: &Path) -> Res<u8> {

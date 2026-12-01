@@ -47,6 +47,14 @@ pub fn resolve_ordinal(_dll: &str, _ordinal: u16) -> Option<ExportAddr> {
     None
 }
 
+/// Resolve a PE import entry; this is the resolver the loader is given.
+pub fn resolve_import(dll: &str, name: &hematite_pe::ImportName) -> Option<ExportAddr> {
+    match name {
+        hematite_pe::ImportName::Name { name, .. } => resolve(dll, name),
+        hematite_pe::ImportName::Ordinal(o) => resolve_ordinal(dll, *o),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

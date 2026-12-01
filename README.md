@@ -23,7 +23,9 @@ system APIs come later.
 | `hematite-pe` | Dependency-free, bounds-checked PE32+ parser |
 | `hematite-loader` | Maps, relocates and links images; guest threads and TEB/PEB |
 | `hematite-kernel` | HLE of `kernelx` / `kernel32` / `api-ms-win-core-*` exports |
+| `hematite-package` | Reads `AppxManifest.xml` and scans folders for titles |
 | `hematite-cli` | The `hematite` command |
+| `hematite-gui` | Desktop app (egui): library, launcher, log, inspector, settings |
 
 ## Building
 
@@ -48,6 +50,22 @@ hematite run     path/to/unpacked-package/ # reads Executable= from AppxManifest
 
 `HEMATITE_FORCE_RELOCATE=1` loads the image away from its preferred base.
 
+### Desktop app
+
+```sh
+cargo run -p hematite-gui
+```
+
+Add a library folder, pick a title and press Run. Each title runs in its own
+child process, so a crashing title never takes the app down. The Inspector tab
+shows which system functions a title needs and which Hematite already
+implements; the Log tab shows output and any missing functions hit at runtime.
+Settings live in `~/.config/hematite/settings.toml`.
+
+For automated UI checks, `HEMATITE_GUI_SCREENSHOT=out.ppm` (with optional
+`HEMATITE_GUI_PAGE`, `HEMATITE_GUI_SELECT`, `HEMATITE_GUI_AUTORUN=1`) saves a
+screenshot and exits.
+
 ## Legal
 
 Hematite contains no Microsoft code, SDK headers, keys or firmware, and never
@@ -58,3 +76,7 @@ or leaked material will be rejected.
 ## License
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).
+
+The desktop app bundles the [Inter](https://github.com/rsms/inter) typeface,
+licensed under the SIL Open Font License 1.1
+([crates/hematite-gui/assets/fonts/Inter-OFL.txt](crates/hematite-gui/assets/fonts/Inter-OFL.txt)).

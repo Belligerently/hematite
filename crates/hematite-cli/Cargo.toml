@@ -14,3 +14,4 @@ path = "src/main.rs"
 hematite-pe.workspace = true
 hematite-loader.workspace = true
 hematite-kernel.workspace = true
+hematite-package.workspace = true

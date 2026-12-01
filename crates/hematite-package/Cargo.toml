@@ -1,0 +1,9 @@
+[package]
+name = "hematite-package"
+description = "Reads Xbox One / UWP app packages (AppxManifest.xml, later XVC/XVD)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
