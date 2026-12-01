@@ -15,7 +15,8 @@ hematite-pe.workspace = true
 hematite-loader.workspace = true
 hematite-kernel.workspace = true
 hematite-package.workspace = true
-eframe = "0.38.0"
+eframe = { version = "0.38.0", features = ["persistence"] }
 rfd = "0.18.0"
 serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.2.3"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }

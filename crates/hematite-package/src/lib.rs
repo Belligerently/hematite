@@ -18,7 +18,12 @@ pub struct Manifest {
     pub publisher: String,
     pub display_name: Option<String>,
     pub publisher_display_name: Option<String>,
+    /// Store logo (`<Logo>`), relative path.
     pub logo: Option<String>,
+    /// Tile artwork from `<uap:VisualElements Square150x150Logo=...>` (or the 44x44 one).
+    pub tile_logo: Option<String>,
+    /// Tile background color from VisualElements, as written (e.g. `#1E1E1E`).
+    pub tile_background: Option<String>,
     pub app_id: Option<String>,
     /// Executable path relative to the package root, with `/` separators.
     pub executable: String,
@@ -39,6 +44,10 @@ impl Manifest {
             display_name: display("DisplayName"),
             publisher_display_name: display("PublisherDisplayName"),
             logo: element_text(xml, "Logo").map(|s| s.replace('\\', "/")),
+            tile_logo: start_tag(xml, "VisualElements")
+                .and_then(|t| attr(t, "Square150x150Logo").or_else(|| attr(t, "Square44x44Logo")))
+                .map(|s| s.replace('\\', "/")),
+            tile_background: start_tag(xml, "VisualElements").and_then(|t| attr(t, "BackgroundColor")),
             app_id: attr(app, "Id"),
             executable: executable.replace('\\', "/"),
         })
@@ -157,6 +166,73 @@ pub fn open(path: &Path) -> Result<Title, String> {
     }
 }
 
+/// The best artwork the title ships: tile logo first, then the store logo.
+/// Handles MRT resource qualifiers (`Logo.png` may exist only as
+/// `Logo.scale-200.png` or `Logo.targetsize-48.png`), preferring the largest.
+pub fn icon(title: &Title) -> Option<Vec<u8>> {
+    let TitleKind::Package(m) = &title.kind else { return None };
+    let wanted: Vec<&str> = [m.tile_logo.as_deref(), m.logo.as_deref()].into_iter().flatten().collect();
+    if title.path.is_dir() {
+        let names = list_dir_recursive(&title.path, 4);
+        for rel in wanted {
+            if let Some(best) = best_resource(rel, &names) {
+                return std::fs::read(title.path.join(best)).ok();
+            }
+        }
+        None
+    } else {
+        appx::read_resource(&title.path, &wanted)
+    }
+}
+
+fn list_dir_recursive(root: &Path, depth: usize) -> Vec<String> {
+    fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<String>) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if depth > 0 {
+                    walk(root, &p, depth - 1, out);
+                }
+            } else if let Ok(rel) = p.strip_prefix(root) {
+                out.push(rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, root, depth, &mut out);
+    out
+}
+
+/// Pick the file for resource `rel` among `names` (relative, `/`-separated),
+/// honouring scale/targetsize qualifiers. Comparison is case-insensitive.
+pub(crate) fn best_resource(rel: &str, names: &[String]) -> Option<String> {
+    let rel = rel.replace('\\', "/");
+    if let Some(exact) = names.iter().find(|n| n.eq_ignore_ascii_case(&rel)) {
+        return Some(exact.clone());
+    }
+    let (dir, file) = rel.rsplit_once('/').map_or(("", rel.as_str()), |(d, f)| (d, f));
+    let (stem, ext) = file.rsplit_once('.')?;
+    let prefix = if dir.is_empty() { format!("{stem}.") } else { format!("{dir}/{stem}.") }.to_lowercase();
+    let suffix = format!(".{ext}").to_lowercase();
+    names
+        .iter()
+        .filter_map(|n| {
+            let l = n.to_lowercase();
+            let mid = l.strip_prefix(&prefix)?.strip_suffix(&suffix)?;
+            // e.g. "scale-200", "targetsize-48", "targetsize-48_altform-unplated"
+            let score = mid
+                .split(['_', '.'])
+                .filter_map(|q| q.strip_prefix("scale-").or_else(|| q.strip_prefix("targetsize-")))
+                .filter_map(|v| v.parse::<u32>().ok())
+                .max()
+                .unwrap_or(0);
+            Some((score, n.clone()))
+        })
+        .max_by_key(|(s, _)| *s)
+        .map(|(_, n)| n)
+}
+
 /// Get a title ready to run and return its executable. Package files
 /// (`.appx`, `.msix`, bundles) are fully extracted into the cache first so
 /// the title can find its DLLs and assets.
@@ -204,7 +280,7 @@ fn scan_dir(dir: &Path, depth: usize, out: &mut Vec<Title>) {
 mod tests {
     use super::*;
 
-    const SAMPLE: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+    const SAMPLE: &str = r##"<?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10">
   <Identity Name="Example.Game" Publisher="CN=Someone &amp; Co" Version="1.2.3.0" />
   <Properties>
@@ -213,9 +289,12 @@ mod tests {
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
   <Applications>
-    <Application Id="App" Executable="bin\Game.exe" EntryPoint="Game.App" />
+    <Application Id="App" Executable="bin\Game.exe" EntryPoint="Game.App">
+      <uap:VisualElements DisplayName="Example" Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Small.png" BackgroundColor="#1E1E1E" Description="x" />
+    </Application>
   </Applications>
-</Package>"#;
+</Package>"##;
 
     #[test]
     fn parses_manifest() {
@@ -228,6 +307,19 @@ mod tests {
         assert_eq!(m.logo.as_deref(), Some("Assets/StoreLogo.png"));
         assert_eq!(m.app_id.as_deref(), Some("App"));
         assert_eq!(m.executable, "bin/Game.exe");
+        assert_eq!(m.tile_logo.as_deref(), Some("Assets/Square150x150Logo.png"));
+        assert_eq!(m.tile_background.as_deref(), Some("#1E1E1E"));
+    }
+
+    #[test]
+    fn picks_largest_qualified_resource() {
+        let names: Vec<String> = ["Assets/Logo.scale-100.png", "Assets/Logo.scale-200.png", "Assets/Other.png"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(best_resource("Assets\\Logo.png", &names).as_deref(), Some("Assets/Logo.scale-200.png"));
+        assert_eq!(best_resource("Assets/other.png", &names).as_deref(), Some("Assets/Other.png"));
+        assert_eq!(best_resource("Assets/Missing.png", &names), None);
     }
 
     #[test]

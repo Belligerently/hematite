@@ -3,6 +3,7 @@
 
 mod app;
 mod automation;
+mod history;
 mod inspect;
 mod runner;
 mod settings;

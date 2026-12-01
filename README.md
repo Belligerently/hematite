@@ -65,7 +65,13 @@ Add a library folder, pick a title and press Run. Each title runs in its own
 child process, so a crashing title never takes the app down. The Inspector tab
 shows which system functions a title needs and which Hematite already
 implements; the Log tab shows output and any missing functions hit at runtime.
-Settings live in `~/.config/hematite/settings.toml`.
+Settings and play history live in `~/.config/hematite/`.
+
+Packages show their own tile artwork. Drop a folder onto the window to add it
+to the library, or a package/`.exe` to open it. Shortcuts: <kbd>Ctrl</kbd>+<kbd>F</kbd>
+search, <kbd>F5</kbd> rescan, <kbd>Enter</kbd> play the open title,
+<kbd>Esc</kbd> back to the library, <kbd>Ctrl</kbd>+<kbd>L</kbd> console,
+<kbd>Ctrl</kbd>+<kbd>,</kbd> settings. Right-click a title for more actions.
 
 For automated UI checks, `HEMATITE_GUI_SCREENSHOT=out.ppm` (with optional
 `HEMATITE_GUI_PAGE`, `HEMATITE_GUI_SELECT`, `HEMATITE_GUI_AUTORUN=1`) saves a

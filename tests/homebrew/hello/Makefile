@@ -6,7 +6,7 @@ OUT     := build
 CFLAGS  := -O2 -Wall -ffreestanding -nostdlib -mno-stack-arg-probe -fno-asynchronous-unwind-tables
 LDFLAGS := -Wl,--entry=entry -Wl,--subsystem,console -Wl,--dynamicbase -Wl,--enable-reloc-section
 
-all: $(OUT)/hello.exe $(OUT)/trap.exe $(OUT)/AppxManifest.xml $(OUT)-appx/HelloHomebrew.appx
+all: $(OUT)/hello.exe $(OUT)/trap.exe $(OUT)/AppxManifest.xml $(OUT)/Assets $(OUT)-appx/HelloHomebrew.appx
 
 $(OUT):
 	mkdir -p $@
@@ -26,11 +26,15 @@ $(OUT)/%.exe: %.c $(OUT)/libkernelx.a
 $(OUT)/AppxManifest.xml: AppxManifest.xml | $(OUT)
 	cp $< $@
 
+$(OUT)/Assets: $(wildcard Assets/*) | $(OUT)
+	rm -rf $@
+	cp -r Assets $@
+
 # The same title packed as an .appx (a zip with the manifest at the root).
-$(OUT)-appx/HelloHomebrew.appx: $(OUT)/hello.exe $(OUT)/AppxManifest.xml
+$(OUT)-appx/HelloHomebrew.appx: $(OUT)/hello.exe $(OUT)/AppxManifest.xml $(OUT)/Assets
 	mkdir -p $(OUT)-appx
 	rm -f $@
-	cd $(OUT) && zip -q -X ../$@ AppxManifest.xml hello.exe
+	cd $(OUT) && zip -q -X -r ../$@ AppxManifest.xml hello.exe Assets
 
 clean:
 	rm -rf $(OUT) $(OUT)-appx

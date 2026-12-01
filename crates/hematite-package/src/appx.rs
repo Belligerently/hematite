@@ -182,6 +182,23 @@ fn resolve(package: &Path) -> Result<PathBuf, String> {
     }
 }
 
+/// Read the first of `wanted` resources (with MRT qualifier fallback) from a package file.
+pub fn read_resource(package: &Path, wanted: &[&str]) -> Option<Vec<u8>> {
+    let inner = resolve(package).ok()?;
+    let mut a = Archive::open(&inner).ok()?;
+    let mut names: Vec<(usize, String)> = a.index.iter().map(|(k, &i)| (i, k.clone())).collect();
+    names.sort();
+    let names: Vec<String> = names.into_iter().map(|(_, k)| k).collect();
+    for rel in wanted {
+        if let Some(best) = crate::best_resource(rel, &names) {
+            if let Ok(bytes) = a.read(&best) {
+                return Some(bytes);
+            }
+        }
+    }
+    None
+}
+
 /// Read the manifest and make sure the main executable is extracted.
 /// Returns the manifest and the executable's extracted path.
 pub fn open(package: &Path) -> Result<(Manifest, PathBuf), String> {

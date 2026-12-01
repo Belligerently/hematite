@@ -5,15 +5,16 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, CursorIcon, Rect, RichText, Sense, Stroke, StrokeKind};
 use hematite_package::{Title, TitleKind};
 
 use crate::automation::Automation;
+use crate::history::{self, History};
 use crate::inspect::Inspection;
 use crate::runner::{Log, Session, SharedLog, State, Stream};
-use crate::settings::{self, Accent, CardSize, Settings, Theme};
+use crate::settings::{self, Accent, CardSize, LibrarySort, LibraryView, Settings, Theme};
 use crate::theme::{self, Palette};
 use crate::widgets::{self as w, Button, Icon};
 
@@ -48,8 +49,30 @@ pub struct HematiteApp {
     log_filter: String,
 
     new_dir: String,
-    toast: Option<(String, bool)>,
+    toast: Option<(String, bool, Instant)>,
     automation: Option<Automation>,
+
+    /// Decoded package artwork per title path (None = title has none).
+    art: HashMap<PathBuf, Option<Art>>,
+    history: History,
+    /// The title the current session belongs to, its start time and where its log begins.
+    session_meta: Option<(PathBuf, u64, usize)>,
+    focus_search: bool,
+}
+
+/// Package artwork ready to draw.
+#[derive(Clone)]
+struct Art {
+    texture: egui::TextureHandle,
+    background: Option<Color32>,
+}
+
+/// Something the user asked for from a library card or row.
+enum CardAction {
+    Open,
+    Play,
+    ShowFolder,
+    CopyPath,
 }
 
 impl HematiteApp {
@@ -75,8 +98,12 @@ impl HematiteApp {
             follow: true,
             log_filter: String::new(),
             new_dir: String::new(),
-            toast: settings_error.map(|e| (format!("Settings file ignored: {e}"), true)),
+            toast: settings_error.map(|e| (format!("Settings file ignored: {e}"), true, Instant::now())),
             automation,
+            art: HashMap::new(),
+            history: History::load(),
+            session_meta: None,
+            focus_search: false,
         };
         app.rescan();
         if let Some(a) = &app.automation {
@@ -187,7 +214,9 @@ impl HematiteApp {
             repaint.request_repaint()
         }) {
             Ok(s) => {
+                let log_start = self.log.lock().unwrap().total_pushed();
                 self.session = Some(s);
+                self.session_meta = Some((title.path.clone(), history::now(), log_start));
                 self.page = Page::Console;
             }
             Err(e) => self.toast(e, true),
@@ -205,7 +234,141 @@ impl HematiteApp {
     }
 
     fn toast(&mut self, msg: impl Into<String>, error: bool) {
-        self.toast = Some((msg.into(), error));
+        self.toast = Some((msg.into(), error, Instant::now()));
+    }
+
+    /// Record a finished session in the play history.
+    fn record_session(&mut self) {
+        let Some((path, started, log_start)) = self.session_meta.take() else { return };
+        let Some(s) = &self.session else { return };
+        let exit = match s.state {
+            State::Exited { code, .. } => code,
+            State::Running => return,
+        };
+        let seconds = s.ended.map(|e| e.duration_since(s.started).as_secs()).unwrap_or(0);
+        let missing: Vec<String> = {
+            let log = self.log.lock().unwrap();
+            let skip = log.index_of(log_start);
+            let set: BTreeSet<String> =
+                log.lines.iter().skip(skip).filter_map(|l| l.missing_import().map(str::to_owned)).collect();
+            set.into_iter().collect()
+        };
+        self.history.record(&path, started, seconds, exit, missing);
+        if let Err(e) = self.history.save() {
+            self.toast(format!("Could not save play history: {e}"), true);
+        }
+    }
+
+    /// Package artwork for a title, decoded and uploaded once.
+    fn art_for(&mut self, ctx: &egui::Context, t: &Title) -> Option<Art> {
+        if let Some(a) = self.art.get(&t.path) {
+            return a.clone();
+        }
+        let art = hematite_package::icon(t).and_then(|bytes| {
+            let img = image::load_from_memory(&bytes).ok()?.to_rgba8();
+            let (w, h) = img.dimensions();
+            let color = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], img.as_raw());
+            let texture = ctx.load_texture(format!("art:{}", t.path.display()), color, egui::TextureOptions::LINEAR);
+            let background = match &t.kind {
+                TitleKind::Package(m) => m.tile_background.as_deref().and_then(parse_css_color),
+                TitleKind::LooseExe => None,
+            };
+            Some(Art { texture, background })
+        });
+        self.art.insert(t.path.clone(), art.clone());
+        art
+    }
+
+    fn sorted_titles(&mut self) -> Vec<Title> {
+        let q = self.search.to_lowercase();
+        let mut shown: Vec<Title> =
+            self.titles.iter().filter(|t| q.is_empty() || t.name.to_lowercase().contains(&q)).cloned().collect();
+        match self.settings.library_sort {
+            LibrarySort::Name => shown.sort_by_key(|t| t.name.to_lowercase()),
+            LibrarySort::Recent => {
+                shown.sort_by_key(|t| std::cmp::Reverse(self.history.get(&t.path).and_then(|e| e.last_played)))
+            }
+            LibrarySort::Compatibility => {
+                let mut keyed: Vec<(i64, Title)> = shown
+                    .into_iter()
+                    .map(|t| (-(self.coverage(&t.executable).unwrap_or(-1.0) * 1000.0) as i64, t))
+                    .collect();
+                keyed.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase())));
+                shown = keyed.into_iter().map(|(_, t)| t).collect();
+            }
+        }
+        shown
+    }
+
+    fn card_action(&mut self, ctx: &egui::Context, path: PathBuf, action: CardAction) {
+        match action {
+            CardAction::Open => {
+                self.selected = Some(path);
+                self.page = Page::Title;
+            }
+            CardAction::Play => self.run(ctx, &path),
+            CardAction::ShowFolder => {
+                let folder = if path.is_dir() { path.clone() } else { path.parent().unwrap_or(&path).to_path_buf() };
+                if let Err(e) = std::process::Command::new("xdg-open").arg(&folder).spawn() {
+                    self.toast(format!("xdg-open: {e}"), true);
+                }
+            }
+            CardAction::CopyPath => {
+                ctx.copy_text(path.display().to_string());
+                self.toast("Path copied to clipboard", false);
+            }
+        }
+    }
+
+    /// Files dropped on the window: folders become library folders,
+    /// packages and executables open directly.
+    fn handle_drops(&mut self, ctx: &egui::Context) {
+        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
+        for path in dropped {
+            if path.is_dir() && !path.join("AppxManifest.xml").is_file() {
+                self.add_library_dir(path.clone());
+                self.toast(format!("Added {} to the library", path.display()), false);
+            } else {
+                self.open_title(&path);
+            }
+        }
+    }
+
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        use egui::{Key, Modifiers};
+        let typing = ctx.memory(|m| m.focused().is_some());
+        let (find, rescan, settings, console, escape, enter) = ctx.input_mut(|i| {
+            (
+                i.consume_key(Modifiers::COMMAND, Key::F),
+                i.consume_key(Modifiers::NONE, Key::F5),
+                i.consume_key(Modifiers::COMMAND, Key::Comma),
+                i.consume_key(Modifiers::COMMAND, Key::L),
+                !typing && i.consume_key(Modifiers::NONE, Key::Escape),
+                !typing && i.consume_key(Modifiers::NONE, Key::Enter),
+            )
+        });
+        if find {
+            self.page = Page::Library;
+            self.focus_search = true;
+        }
+        if rescan {
+            self.rescan();
+            self.toast("Library rescanned", false);
+        }
+        if settings {
+            self.page = Page::Settings;
+        }
+        if console {
+            self.page = Page::Console;
+        }
+        if escape && self.page != Page::Library {
+            self.page = Page::Library;
+        }
+        if enter && self.page == Page::Title && self.running_title().is_none() {
+            if let Some(path) = self.selected.clone() {
+                self.run(ctx, &path);
+            }
+        }
     }
 
     fn apply_theme(&mut self, ctx: &egui::Context) {
@@ -342,7 +505,30 @@ impl HematiteApp {
         });
         ui.add_space(14.0);
         if !self.titles.is_empty() {
-            w::search_field(ui, &mut self.search, "Search library", ui.available_width().min(360.0));
+            ui.horizontal(|ui| {
+                // Leave room for the sort and view controls on the right (~350px).
+                let width = (ui.available_width() - 360.0).clamp(160.0, 360.0);
+                let r = w::search_field(ui, &mut self.search, "Search  (Ctrl+F)", width);
+                if std::mem::take(&mut self.focus_search) {
+                    r.request_focus();
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let grid = self.settings.library_view == LibraryView::Grid;
+                    let kind = |on: bool| if on { w::Kind::Secondary } else { w::Kind::Ghost };
+                    if Button::new(kind(!grid), "").icon(Icon::List).show(ui).on_hover_text("List view").clicked() {
+                        self.settings.library_view = LibraryView::List;
+                    }
+                    if Button::new(kind(grid), "").icon(Icon::Library).show(ui).on_hover_text("Grid view").clicked() {
+                        self.settings.library_view = LibraryView::Grid;
+                    }
+                    ui.add_space(8.0);
+                    w::segmented(
+                        ui,
+                        &mut self.settings.library_sort,
+                        &[(LibrarySort::Name, "Name"), (LibrarySort::Recent, "Recent"), (LibrarySort::Compatibility, "Compatibility")],
+                    );
+                });
+            });
             ui.add_space(14.0);
         }
 
@@ -352,7 +538,7 @@ impl HematiteApp {
                     ui,
                     Icon::Folder,
                     "Your library is empty",
-                    "Add a folder with homebrew packages (AppxManifest.xml) or .exe files.",
+                    "Add a folder with homebrew (.appx, .msix, unpacked packages or .exe files), or drop one onto this window.",
                 );
                 ui.vertical_centered(|ui| {
                     if Button::primary("Add library folder").icon(Icon::Plus).large().show(ui).clicked() {
@@ -364,47 +550,58 @@ impl HematiteApp {
             return;
         }
 
-        let q = self.search.to_lowercase();
-        let shown: Vec<Title> =
-            self.titles.iter().filter(|t| q.is_empty() || t.name.to_lowercase().contains(&q)).cloned().collect();
+        let shown = self.sorted_titles();
         if shown.is_empty() {
             w::empty_state(ui, Icon::Search, "No matches", "Try a different search.");
             return;
         }
 
-        let gap = 18.0;
-        let avail = ui.available_width();
-        let min_w = self.settings.card_size.min_width();
-        let cols = (((avail + gap) / (min_w + gap)).floor() as usize).max(1);
-        let card_w = ((avail - gap * (cols as f32 - 1.0)) / cols as f32).floor();
-        let mut open = None;
-        let mut play = None;
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            for row in shown.chunks(cols) {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = gap;
-                    for t in row {
-                        let cov = self.coverage(&t.executable);
-                        let running = self.running_title() == Some(t.name.as_str());
-                        let patterns = self.settings.cover_patterns;
-                        let (clicked, played) = title_card(ui, p, t, card_w, cov, running, patterns);
-                        if clicked {
-                            open = Some(t.path.clone());
+        let ctx = ui.ctx().clone();
+        let mut action = None;
+        let patterns = self.settings.cover_patterns;
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.settings.library_view {
+            LibraryView::Grid => {
+                let gap = 18.0;
+                let avail = ui.available_width();
+                let min_w = self.settings.card_size.min_width();
+                let cols = (((avail + gap) / (min_w + gap)).floor() as usize).max(1);
+                let card_w = ((avail - gap * (cols as f32 - 1.0)) / cols as f32).floor();
+                for row in shown.chunks(cols) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        for t in row {
+                            let info = CardInfo {
+                                coverage: self.coverage(&t.executable),
+                                running: self.running_title() == Some(t.name.as_str()),
+                                art: self.art_for(&ctx, t),
+                                patterns,
+                                last_played: self.history.get(&t.path).and_then(|e| e.last_played),
+                            };
+                            if let Some(a) = title_card(ui, p, t, card_w, &info) {
+                                action = Some((t.path.clone(), a));
+                            }
                         }
-                        if played {
-                            play = Some(t.path.clone());
-                        }
+                    });
+                    ui.add_space(gap - 8.0);
+                }
+            }
+            LibraryView::List => {
+                for t in &shown {
+                    let info = CardInfo {
+                        coverage: self.coverage(&t.executable),
+                        running: self.running_title() == Some(t.name.as_str()),
+                        art: self.art_for(&ctx, t),
+                        patterns,
+                        last_played: self.history.get(&t.path).and_then(|e| e.last_played),
+                    };
+                    if let Some(a) = title_row(ui, p, t, &info) {
+                        action = Some((t.path.clone(), a));
                     }
-                });
-                ui.add_space(gap - 8.0);
+                }
             }
         });
-        if let Some(path) = play {
-            let ctx = ui.ctx().clone();
-            self.run(&ctx, &path);
-        } else if let Some(path) = open {
-            self.selected = Some(path);
-            self.page = Page::Title;
+        if let Some((path, a)) = action {
+            self.card_action(&ctx, path, a);
         }
     }
 
@@ -423,16 +620,21 @@ impl HematiteApp {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             // Hero banner.
             let (hero, _) = ui.allocate_exact_size(vec2(ui.available_width(), 210.0), Sense::hover());
-            w::paint_cover(ui.painter(), hero, 16.0, &title.name, false, self.settings.cover_patterns);
+            let art = self.art_for(ui.ctx(), &title);
+            match art.as_ref().and_then(|a| a.background) {
+                Some(bg) => tile_background(ui.painter(), hero, 16.0, bg),
+                None => w::paint_cover(ui.painter(), hero, 16.0, &title.name, false, self.settings.cover_patterns),
+            }
             w::gradient_rect(
                 ui.painter(),
                 hero,
                 16.0,
                 [Color32::TRANSPARENT, Color32::TRANSPARENT, Color32::from_black_alpha(170), Color32::from_black_alpha(120)],
             );
-            let art = Rect::from_min_size(pos2(hero.left() + 28.0, hero.bottom() - 132.0), vec2(104.0, 104.0));
-            ui.painter().rect_filled(art.expand(3.0), CornerRadius::same(18), Color32::from_white_alpha(30));
-            w::paint_cover(ui.painter(), art, 14.0, &title.name, true, self.settings.cover_patterns);
+            let art_rect = Rect::from_min_size(pos2(hero.left() + 28.0, hero.bottom() - 132.0), vec2(104.0, 104.0));
+            ui.painter().rect_filled(art_rect.expand(3.0), CornerRadius::same(18), Color32::from_white_alpha(30));
+            paint_art(ui, art_rect, 14.0, &title.name, art.as_ref(), self.settings.cover_patterns, 0.92);
+            let art = art_rect;
             ui.painter().text(
                 pos2(art.right() + 22.0, art.center().y - 14.0),
                 Align2::LEFT_CENTER,
@@ -513,10 +715,48 @@ impl HematiteApp {
                 let verdict = if cov >= 0.999 { "Ready to boot" } else if cov >= 0.6 { "Partially supported" } else { "Needs work" };
                 w::stat_tile(ui, tile_w, "Compatibility", &format!("{:.0}%", cov * 100.0), verdict, w::coverage_color(p, cov));
                 w::stat_tile(ui, tile_w, "System functions", &format!("{have}/{total}"), "implemented", p.text);
-                w::stat_tile(ui, tile_w, "Libraries", &dlls.len().to_string(), "imported DLLs", p.text);
-                w::stat_tile(ui, tile_w, "Sections", &sections.len().to_string(), &format!("{relocs} relocations"), p.text);
+                let entry = self.history.get(&title.path).cloned().unwrap_or_default();
+                let (last, last_color, last_caption) = match (entry.last_played, entry.last_exit) {
+                    (None, _) => ("Never".to_string(), p.text_dim, "not run yet".to_string()),
+                    (Some(t), Some(0)) => ("OK".to_string(), p.success, history::ago(t)),
+                    (Some(t), Some(c)) => (format!("Exit {c}"), p.error, history::ago(t)),
+                    (Some(t), None) => ("Killed".to_string(), p.warning, history::ago(t)),
+                };
+                w::stat_tile(ui, tile_w, "Last run", &last, &last_caption, last_color);
+                let runs = match entry.runs {
+                    1 => "1 run".to_string(),
+                    n => format!("{n} runs"),
+                };
+                w::stat_tile(ui, tile_w, "Play time", &history::duration(entry.play_seconds), &runs, p.text);
             });
             ui.add_space(gap);
+            let _ = relocs;
+
+            // Missing functions from the last run, if any.
+            if let Some(e) = self.history.get(&title.path).filter(|e| !e.last_missing.is_empty()).cloned() {
+                egui::Frame::new()
+                    .fill(p.error.gamma_multiply(0.10))
+                    .stroke(Stroke::new(1.0, p.error.gamma_multiply(0.45)))
+                    .corner_radius(CornerRadius::same(12))
+                    .inner_margin(egui::Margin::same(16))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            w::icon(ui, Icon::Warning, 18.0, p.error);
+                            ui.label(
+                                RichText::new("Last run stopped at functions Hematite doesn't implement yet")
+                                    .font(theme::semibold(14.0))
+                                    .color(p.text),
+                            );
+                        });
+                        ui.horizontal_wrapped(|ui| {
+                            for m in &e.last_missing {
+                                func_pill(ui, p, m, false);
+                            }
+                        });
+                    });
+                ui.add_space(gap);
+            }
 
             // System functions.
             w::card(ui, |ui| {
@@ -619,6 +859,15 @@ impl HematiteApp {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if w::icon_button(ui, Icon::Trash, "Clear").clicked() {
                     self.log.lock().unwrap().clear();
+                }
+                if w::icon_button(ui, Icon::Save, "Save log to a file").clicked() {
+                    let text: Vec<String> = self.log.lock().unwrap().lines.iter().map(|l| l.text.clone()).collect();
+                    if let Some(path) = rfd::FileDialog::new().set_file_name("hematite.log").save_file() {
+                        match std::fs::write(&path, text.join("\n") + "\n") {
+                            Ok(()) => self.toast(format!("Saved {}", path.display()), false),
+                            Err(e) => self.toast(format!("{}: {e}", path.display()), true),
+                        }
+                    }
                 }
                 if w::icon_button(ui, Icon::Copy, "Copy all").clicked() {
                     let text: Vec<String> = self.log.lock().unwrap().lines.iter().map(|l| l.text.clone()).collect();
@@ -875,9 +1124,19 @@ impl HematiteApp {
     }
 
     fn toast_ui(&mut self, ctx: &egui::Context, p: &Palette) {
-        let Some((msg, error)) = self.toast.clone() else { return };
+        let Some((msg, error, shown_at)) = self.toast.clone() else { return };
+        // Errors stay longer; everything fades out over the last half second.
+        let life = if error { 8.0 } else { 4.0 };
+        let age = shown_at.elapsed().as_secs_f32();
+        if age > life {
+            self.toast = None;
+            return;
+        }
+        let opacity = ((life - age) / 0.5).clamp(0.0, 1.0);
+        ctx.request_repaint_after(Duration::from_millis(if opacity < 1.0 { 16 } else { 250 }));
         let mut close = false;
         egui::Area::new(egui::Id::unique("hematite-toast")).anchor(Align2::CENTER_BOTTOM, vec2(0.0, -24.0)).show(ctx, |ui| {
+            ui.set_opacity(opacity);
             egui::Frame::new()
                 .fill(p.card)
                 .stroke(Stroke::new(1.0, if error { p.error } else { p.border }))
@@ -900,48 +1159,123 @@ impl HematiteApp {
     }
 }
 
-/// One library card. Returns (card clicked, play clicked).
-fn title_card(
-    ui: &mut egui::Ui,
-    p: &Palette,
-    t: &Title,
-    width: f32,
+/// What a library card/row needs besides the title itself.
+struct CardInfo {
     coverage: Option<f32>,
     running: bool,
+    art: Option<Art>,
     patterns: bool,
-) -> (bool, bool) {
+    last_played: Option<u64>,
+}
+
+/// "#RRGGBB" / "#RGB" / named "transparent" -> color.
+fn parse_css_color(s: &str) -> Option<Color32> {
+    let h = s.trim().strip_prefix('#')?;
+    let v = |i: usize, n: usize| u8::from_str_radix(&h[i..i + n], 16).ok();
+    match h.len() {
+        6 => Some(Color32::from_rgb(v(0, 2)?, v(2, 2)?, v(4, 2)?)),
+        3 => Some(Color32::from_rgb(v(0, 1)? * 17, v(1, 1)? * 17, v(2, 1)? * 17)),
+        _ => None,
+    }
+}
+
+/// Tile-colored backdrop: the title's own background, lit from the top-left.
+fn tile_background(painter: &egui::Painter, rect: Rect, radius: f32, bg: Color32) {
+    let light = w::mix(bg, Color32::WHITE, 0.16);
+    let dark = w::mix(bg, Color32::BLACK, 0.35);
+    w::gradient_rect(painter, rect, radius, [light, bg, bg, dark]);
+}
+
+/// Cover area: package icon on its tile color when the title has artwork,
+/// otherwise the generated cover with initials. `icon_scale` is the icon's
+/// share of the shorter side.
+fn paint_art(ui: &egui::Ui, rect: Rect, radius: f32, name: &str, art: Option<&Art>, patterns: bool, icon_scale: f32) {
+    match art {
+        Some(a) => {
+            match a.background {
+                Some(bg) => tile_background(ui.painter(), rect, radius, bg),
+                None => w::paint_cover(ui.painter(), rect, radius, name, false, patterns),
+            }
+            let side = rect.width().min(rect.height()) * icon_scale;
+            let r = Rect::from_center_size(rect.center(), vec2(side, side));
+            egui::Image::new((a.texture.id(), r.size()))
+                .corner_radius(CornerRadius::same((side * 0.16).min(255.0) as u8))
+                .paint_at(ui, r);
+        }
+        None => w::paint_cover(ui.painter(), rect, radius, name, true, patterns),
+    }
+}
+
+fn card_menu(resp: &egui::Response, running: bool) -> Option<CardAction> {
+    let mut action = None;
+    resp.context_menu(|ui| {
+        ui.set_min_width(170.0);
+        if ui.add_enabled(!running, egui::Button::new("Play")).clicked() {
+            action = Some(CardAction::Play);
+        }
+        if ui.button("Details").clicked() {
+            action = Some(CardAction::Open);
+        }
+        ui.separator();
+        if ui.button("Show folder").clicked() {
+            action = Some(CardAction::ShowFolder);
+        }
+        if ui.button("Copy path").clicked() {
+            action = Some(CardAction::CopyPath);
+        }
+    });
+    action
+}
+
+fn subtitle(t: &Title, last_played: Option<u64>) -> String {
+    let kind = match &t.kind {
+        TitleKind::Package(m) => format!("v{}", m.version),
+        TitleKind::LooseExe => "Executable".to_string(),
+    };
+    match last_played {
+        Some(at) => format!("{kind} · {}", history::ago(at)),
+        None => kind,
+    }
+}
+
+/// One library card.
+fn title_card(ui: &mut egui::Ui, p: &Palette, t: &Title, width: f32, info: &CardInfo) -> Option<CardAction> {
     let cover_h = (width * 9.0 / 16.0).round();
     let height = cover_h + 84.0;
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(t.path.display().to_string());
     let hover = ui.ctx().animate_bool_responsive(resp.id, resp.hovered());
-    let painter = ui.painter();
+    let painter = ui.painter().clone();
 
-    let lift = vec2(0.0, -3.0 * hover);
-    let rect = rect.translate(lift);
+    let rect = rect.translate(vec2(0.0, -3.0 * hover));
     if hover > 0.0 {
-        painter.rect_filled(rect.translate(vec2(0.0, 8.0)).shrink(6.0), CornerRadius::same(14), Color32::from_black_alpha((60.0 * hover) as u8));
+        painter.rect_filled(
+            rect.translate(vec2(0.0, 8.0)).shrink(6.0),
+            CornerRadius::same(14),
+            Color32::from_black_alpha((60.0 * hover) as u8),
+        );
     }
     let border = w::mix(p.border, p.accent, hover);
     painter.rect(rect, CornerRadius::same(14), p.card, Stroke::new(1.0 + hover * 0.5, border), StrokeKind::Inside);
 
     let cover = Rect::from_min_size(rect.min + vec2(6.0, 6.0), vec2(width - 12.0, cover_h - 6.0));
-    w::paint_cover(painter, cover, 10.0, &t.name, true, patterns);
+    paint_art(ui, cover, 10.0, &t.name, info.art.as_ref(), info.patterns, 0.62);
 
     // Play button over the cover on hover.
     let mut played = false;
-    if hover > 0.01 || running {
+    if hover > 0.01 || info.running {
         let c = cover.center();
         let r = 26.0;
         let btn = Rect::from_center_size(c, vec2(r * 2.0, r * 2.0));
         let pr = ui.interact(btn, resp.id.with("play"), Sense::click());
         let fill = if pr.hovered() { p.accent_hover } else { p.accent };
-        painter.circle_filled(c, r, fill.gamma_multiply(hover.max(if running { 1.0 } else { 0.0 })));
+        painter.circle_filled(c, r + 3.0, Color32::from_black_alpha((70.0 * hover) as u8));
+        painter.circle_filled(c, r, fill.gamma_multiply(hover.max(if info.running { 1.0 } else { 0.0 })));
         let icon_rect = Rect::from_center_size(c + vec2(2.0, 0.0), vec2(20.0, 20.0));
-        w::paint_icon(painter, icon_rect, if running { Icon::Stop } else { Icon::Play }, Color32::WHITE);
-        played = pr.clicked() && !running;
+        w::paint_icon(&painter, icon_rect, if info.running { Icon::Stop } else { Icon::Play }, p.on_accent);
+        played = pr.clicked() && !info.running;
     }
-    if running {
+    if info.running {
         let badge = Rect::from_min_size(cover.min + vec2(10.0, 10.0), vec2(64.0, 22.0));
         painter.rect_filled(badge, CornerRadius::same(11), p.success);
         painter.text(badge.center(), Align2::CENTER_CENTER, "RUNNING", theme::semibold(10.5), Color32::BLACK);
@@ -954,25 +1288,98 @@ fn title_card(
     let name_h = name.rows.first().map(|r| r.height()).unwrap_or(18.0);
     painter.with_clip_rect(Rect::from_min_size(pos2(x, y), vec2(width - 28.0, name_h))).galley(pos2(x, y), name, p.text);
     y += name_h + 4.0;
-    let kind = match &t.kind {
-        TitleKind::Package(m) => format!("Package · v{}", m.version),
-        TitleKind::LooseExe => "Executable".to_string(),
-    };
-    painter.text(pos2(x, y), Align2::LEFT_TOP, kind, egui::FontId::proportional(12.5), p.text_dim);
+    let sub = painter.layout_no_wrap(subtitle(t, info.last_played), egui::FontId::proportional(12.5), p.text_dim);
+    painter.with_clip_rect(Rect::from_min_size(pos2(x, y), vec2(width - 28.0, 18.0))).galley(pos2(x, y), sub, p.text_dim);
 
     // Compatibility meter.
     let my = rect.bottom() - 18.0;
-    if let Some(f) = coverage {
-        let color = w::coverage_color(p, f);
-        let bar = Rect::from_min_size(pos2(x, my - 3.0), vec2(width - 28.0 - 44.0, 6.0));
-        painter.rect_filled(bar, CornerRadius::same(3), p.raised);
-        painter.rect_filled(Rect::from_min_size(bar.min, vec2((bar.width() * f).max(6.0), 6.0)), CornerRadius::same(3), color);
-        painter.text(pos2(rect.right() - 14.0, my), Align2::RIGHT_CENTER, format!("{:.0}%", f * 100.0), theme::semibold(12.0), color);
-    } else {
-        painter.text(pos2(x, my), Align2::LEFT_CENTER, "Unreadable executable", egui::FontId::proportional(12.0), p.error);
+    match info.coverage {
+        Some(f) => {
+            let color = w::coverage_color(p, f);
+            let bar = Rect::from_min_size(pos2(x, my - 3.0), vec2(width - 28.0 - 44.0, 6.0));
+            painter.rect_filled(bar, CornerRadius::same(3), p.raised);
+            painter.rect_filled(Rect::from_min_size(bar.min, vec2((bar.width() * f).max(6.0), 6.0)), CornerRadius::same(3), color);
+            painter.text(pos2(rect.right() - 14.0, my), Align2::RIGHT_CENTER, format!("{:.0}%", f * 100.0), theme::semibold(12.0), color);
+        }
+        None => {
+            painter.text(pos2(x, my), Align2::LEFT_CENTER, "Unreadable executable", egui::FontId::proportional(12.0), p.error);
+        }
     }
 
-    (resp.clicked() && !played, played)
+    if played {
+        return Some(CardAction::Play);
+    }
+    if resp.clicked() {
+        return Some(CardAction::Open);
+    }
+    card_menu(&resp, info.running)
+}
+
+/// One row in the list view.
+fn title_row(ui: &mut egui::Ui, p: &Palette, t: &Title, info: &CardInfo) -> Option<CardAction> {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 68.0), Sense::click());
+    let resp = resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(t.path.display().to_string());
+    let hovered = resp.hovered();
+    let painter = ui.painter().clone();
+    let fill = if hovered { p.raised } else { p.card };
+    painter.rect(rect.shrink2(vec2(0.0, 3.0)), CornerRadius::same(12), fill, Stroke::new(1.0, p.border), StrokeKind::Inside);
+
+    let art = Rect::from_min_size(rect.min + vec2(10.0, 10.0), vec2(48.0, 48.0));
+    paint_art(ui, art, 9.0, &t.name, info.art.as_ref(), info.patterns, 0.78);
+
+    let x = art.right() + 14.0;
+    let text_w = (rect.width() - 74.0 - 260.0).max(80.0);
+    let name = painter.layout_no_wrap(t.name.clone(), theme::semibold(15.0), p.text);
+    painter.with_clip_rect(Rect::from_min_size(pos2(x, rect.top() + 14.0), vec2(text_w, 22.0))).galley(pos2(x, rect.top() + 14.0), name, p.text);
+    let sub = painter.layout_no_wrap(subtitle(t, info.last_played), egui::FontId::proportional(12.5), p.text_dim);
+    painter.with_clip_rect(Rect::from_min_size(pos2(x, rect.top() + 38.0), vec2(text_w, 18.0))).galley(pos2(x, rect.top() + 38.0), sub, p.text_dim);
+
+    // Right side: compatibility then play.
+    let cy = rect.center().y;
+    let play_c = pos2(rect.right() - 34.0, cy);
+    let play_rect = Rect::from_center_size(play_c, vec2(40.0, 40.0));
+    let pr = ui.interact(play_rect, resp.id.with("play"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+    let pfill = if info.running { p.success } else if pr.hovered() { p.accent_hover } else if hovered { p.accent } else { p.raised };
+    painter.circle_filled(play_c, 18.0, pfill);
+    let fg = if info.running || hovered || pr.hovered() { p.on_accent } else { p.text_dim };
+    w::paint_icon(&painter, Rect::from_center_size(play_c + vec2(1.5, 0.0), vec2(15.0, 15.0)), if info.running { Icon::Stop } else { Icon::Play }, fg);
+
+    if let Some(f) = info.coverage {
+        let color = w::coverage_color(p, f);
+        let bar = Rect::from_min_size(pos2(play_rect.left() - 190.0, cy - 3.0), vec2(120.0, 6.0));
+        painter.rect_filled(bar, CornerRadius::same(3), p.raised);
+        painter.rect_filled(Rect::from_min_size(bar.min, vec2((bar.width() * f).max(6.0), 6.0)), CornerRadius::same(3), color);
+        painter.text(pos2(bar.right() + 12.0, cy), Align2::LEFT_CENTER, format!("{:.0}%", f * 100.0), theme::semibold(12.5), color);
+    }
+
+    if pr.clicked() && !info.running {
+        return Some(CardAction::Play);
+    }
+    if resp.clicked() {
+        return Some(CardAction::Open);
+    }
+    card_menu(&resp, info.running)
+}
+
+/// Dim the window and show a drop target while files are dragged over it.
+fn drop_overlay(ctx: &egui::Context, p: &Palette) {
+    if ctx.input(|i| i.raw.hovered_files.is_empty()) {
+        return;
+    }
+    let screen = ctx.content_rect();
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("drop-overlay")));
+    painter.rect_filled(screen, CornerRadius::ZERO, Color32::from_black_alpha(150));
+    let target = Rect::from_center_size(screen.center(), vec2(420.0, 180.0));
+    painter.rect(target, CornerRadius::same(18), p.card, Stroke::new(2.0, p.accent), StrokeKind::Inside);
+    w::paint_icon(&painter, Rect::from_center_size(target.center() - vec2(0.0, 30.0), vec2(34.0, 34.0)), Icon::Plus, p.accent);
+    painter.text(target.center() + vec2(0.0, 18.0), Align2::CENTER_CENTER, "Drop to add to Hematite", theme::semibold(18.0), p.text);
+    painter.text(
+        target.center() + vec2(0.0, 46.0),
+        Align2::CENTER_CENTER,
+        "Folders join the library · packages and .exe files open",
+        egui::FontId::proportional(13.0),
+        p.text_dim,
+    );
 }
 
 /// Function name pill with ✔ / ✖ coloring.
@@ -1036,12 +1443,16 @@ impl eframe::App for HematiteApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.apply_theme(ctx);
         if let Some(s) = &mut self.session {
-            if s.poll() {
+            let finished = s.poll();
+            if finished {
                 let msg = s.status_text();
                 self.log.lock().unwrap().push(Stream::Info, msg);
             }
             if s.is_running() {
                 ctx.request_repaint_after(Duration::from_secs(1));
+            }
+            if finished {
+                self.record_session();
             }
         }
         if let Some(a) = &mut self.automation {
@@ -1060,6 +1471,9 @@ impl eframe::App for HematiteApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let p = theme::palette(ui.ctx());
+        let ctx = ui.ctx().clone();
+        self.shortcuts(&ctx);
+        self.handle_drops(&ctx);
         egui::Panel::left("sidebar")
             .resizable(false)
             .exact_size(232.0)
@@ -1073,7 +1487,7 @@ impl eframe::App for HematiteApp {
                 Page::Console => self.console_page(ui, &p),
                 Page::Settings => self.settings_page(ui, &p),
             });
-        let ctx = ui.ctx().clone();
+        drop_overlay(&ctx, &p);
         self.toast_ui(&ctx, &p);
         self.persist_settings();
     }

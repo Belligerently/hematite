@@ -31,6 +31,8 @@ pub enum Icon {
     Warning,
     Trash,
     Copy,
+    List,
+    Save,
 }
 
 /// Draw `icon` inside `rect` (should be square) with stroke color `c`.
@@ -129,6 +131,17 @@ pub fn paint_icon(p: &egui::Painter, rect: Rect, icon: Icon, c: Color32) {
             p.line_segment([at(0.06, 0.2), at(0.94, 0.2)], st);
             p.add(Shape::line(vec![at(0.36, 0.2), at(0.4, 0.06), at(0.6, 0.06), at(0.64, 0.2)], st));
             p.add(Shape::closed_line(vec![at(0.16, 0.2), at(0.84, 0.2), at(0.76, 0.96), at(0.24, 0.96)], st));
+        }
+        Icon::List => {
+            for y in [0.2, 0.5, 0.8] {
+                p.circle_filled(at(0.08, y), w * 0.9, c);
+                p.line_segment([at(0.28, y), at(0.96, y)], st);
+            }
+        }
+        Icon::Save => {
+            p.line_segment([at(0.5, 0.06), at(0.5, 0.64)], st);
+            p.add(Shape::line(vec![at(0.26, 0.42), at(0.5, 0.66), at(0.74, 0.42)], st));
+            p.add(Shape::line(vec![at(0.06, 0.66), at(0.06, 0.94), at(0.94, 0.94), at(0.94, 0.66)], st));
         }
         Icon::Copy => {
             let a = Rect::from_min_max(at(0.3, 0.3), at(0.96, 0.96));

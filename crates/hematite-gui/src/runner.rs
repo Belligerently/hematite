@@ -38,6 +38,8 @@ impl LogLine {
 pub struct Log {
     pub lines: Vec<LogLine>,
     pub dropped: usize,
+    /// Lines removed by "Clear" (not shown as dropped).
+    pub cleared: usize,
     pub max_lines: usize,
 }
 
@@ -53,8 +55,18 @@ impl Log {
     }
 
     pub fn clear(&mut self) {
+        self.cleared += self.lines.len();
         self.lines.clear();
-        self.dropped = 0;
+    }
+
+    /// Lines ever pushed (kept, dropped or cleared); marks where a session's output starts.
+    pub fn total_pushed(&self) -> usize {
+        self.dropped + self.cleared + self.lines.len()
+    }
+
+    /// Index into `lines` of the line that was number `total` when pushed.
+    pub fn index_of(&self, total: usize) -> usize {
+        total.saturating_sub(self.dropped + self.cleared)
     }
 }
 

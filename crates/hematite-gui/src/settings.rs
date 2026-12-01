@@ -92,6 +92,23 @@ impl CardSize {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum LibraryView {
+    #[default]
+    Grid,
+    List,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum LibrarySort {
+    #[default]
+    Name,
+    Recent,
+    Compatibility,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -110,6 +127,8 @@ pub struct Settings {
     pub cover_patterns: bool,
     /// Hover lifts, toggle slides and other transitions.
     pub animations: bool,
+    pub library_view: LibraryView,
+    pub library_sort: LibrarySort,
     /// Load titles away from their preferred base (tests the relocator).
     pub force_relocate: bool,
     /// Older log lines are dropped past this many.
@@ -128,6 +147,8 @@ impl Default for Settings {
             card_size: CardSize::Medium,
             cover_patterns: true,
             animations: true,
+            library_view: LibraryView::Grid,
+            library_sort: LibrarySort::Name,
             force_relocate: false,
             max_log_lines: 20_000,
         }
