@@ -1,0 +1,60 @@
+name: Release
+
+# Push a tag named after the workspace version (e.g. v2026.12.1) to publish
+# a GitHub release with prebuilt binaries. See CONTRIBUTING.md, "Versioning".
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux-x86_64:
+    name: Build x86-64 Linux release
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check the tag matches the workspace version
+        run: |
+          version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Install mingw-w64 and zip (for the tests)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 zip
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test
+        run: cargo test --locked
+      - name: Build release binaries
+        env:
+          HEMATITE_RELEASE: "1"
+        run: cargo build --release --locked -p hematite-cli -p hematite-gui
+      - name: Package
+        run: |
+          name="hematite-$VERSION-linux-x86_64"
+          mkdir -p "dist/$name"
+          cp target/release/hematite target/release/hematite-gui "dist/$name/"
+          cp LICENSE README.md CONTRIBUTING.md "dist/$name/"
+          cp crates/hematite-gui/assets/fonts/Inter-OFL.txt "dist/$name/"
+          "dist/$name/hematite" --version
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+          echo "ARCHIVE=$name.tar.gz" >> "$GITHUB_ENV"
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "dist/$ARCHIVE" "dist/$ARCHIVE.sha256" \
+            --title "Hematite $VERSION" \
+            --prerelease \
+            --generate-notes

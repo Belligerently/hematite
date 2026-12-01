@@ -4,7 +4,7 @@
 
 A Linux-native, open-source Xbox One runtime, written in Rust.
 
-> **Early development.** Hematite runs small homebrew test programs (C runtime,
+> **Pre-alpha.** Hematite runs small homebrew test programs (C runtime,
 > threads, files), not games yet. Graphics, input and the UWP app model are
 > next. See the [roadmap](docs/ROADMAP.md).
 
@@ -36,6 +36,14 @@ together is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | Direct3D 11 → Vulkan | ⏳ Next |
 | Controller input, audio | ⏳ Planned |
 | Direct3D 12, Xbox-only APIs, retail containers | 🔬 Research |
+
+## Getting Hematite
+
+Prebuilt x86-64 Linux binaries are attached to
+[GitHub releases](https://github.com/Belligerently/hematite/releases).
+Versions are dates (`YYYY.MM.N`, for example `2026.12.1`). Builds from source
+between releases report themselves as `…-dev+<commit>`; run
+`hematite --version` to see yours.
 
 ## Building
 

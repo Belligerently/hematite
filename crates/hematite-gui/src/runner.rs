@@ -104,9 +104,14 @@ impl Session {
             .spawn()
             .map_err(|e| format!("starting guest process: {e}"))?;
 
-        log.lock()
-            .unwrap()
-            .push(Stream::Info, format!("starting {title} ({})", title_path.display()));
+        log.lock().unwrap().push(
+            Stream::Info,
+            format!(
+                "hematite {} · starting {title} ({})",
+                crate::VERSION,
+                title_path.display()
+            ),
+        );
         let repaint = Arc::new(repaint);
         pump(
             child.stdout.take().unwrap(),

@@ -6,12 +6,16 @@ use std::process::ExitCode;
 
 use hematite_pe::{ImportName, PeFile};
 
+/// Full build version, e.g. `2026.12.1` or `2026.12.2-dev+45f2ecf` (see build-support/version.rs).
+const VERSION: &str = env!("HEMATITE_VERSION");
+
 const USAGE: &str = "\
-hematite - Linux-native Xbox One runtime (early development)
+hematite - Linux-native Xbox One runtime (pre-alpha)
 
 USAGE:
     hematite inspect <exe | dll | .appx/.msix | unpacked package dir>
     hematite run     <exe | .appx/.msix | unpacked package dir>
+    hematite --version
 
 Packages (.appx, .msix and bundles) and unpacked package directories are
 read through AppxManifest.xml to find the main executable. Package files
@@ -22,7 +26,12 @@ fn main() -> ExitCode {
     let result = match args.as_slice() {
         [cmd, path] if cmd == "inspect" => inspect(Path::new(path)),
         [cmd, path] if cmd == "run" => run(Path::new(path)),
+        [flag] if flag == "--version" || flag == "-V" => {
+            println!("hematite {VERSION}");
+            return ExitCode::SUCCESS;
+        }
         _ => {
+            eprintln!("hematite {VERSION}\n");
             eprintln!("{USAGE}");
             return ExitCode::from(2);
         }

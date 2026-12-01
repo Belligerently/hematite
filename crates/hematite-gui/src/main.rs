@@ -12,6 +12,9 @@ mod widgets;
 
 use std::process::ExitCode;
 
+/// Full build version, e.g. `2026.12.1` or `2026.12.2-dev+45f2ecf` (see build-support/version.rs).
+pub const VERSION: &str = env!("HEMATITE_VERSION");
+
 use eframe::egui;
 
 fn main() -> ExitCode {
@@ -22,6 +25,10 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         };
         return runner::guest_main(path.into());
+    }
+    if args.first().is_some_and(|a| a == "--version" || a == "-V") {
+        println!("hematite-gui {VERSION}");
+        return ExitCode::SUCCESS;
     }
 
     let options = eframe::NativeOptions {

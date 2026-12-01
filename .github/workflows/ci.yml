@@ -50,5 +50,6 @@ jobs:
         run: cargo test --locked
       - name: Smoke-test the CLI on the test titles
         run: |
+          ./target/debug/hematite --version
           ./target/debug/hematite inspect tests/homebrew/hello/build-appx/HelloHomebrew.appx | tail -1
           ./target/debug/hematite run tests/homebrew/hello/build-appx/HelloHomebrew.appx

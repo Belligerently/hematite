@@ -499,11 +499,19 @@ impl HematiteApp {
         // Bottom: now-playing card, then version.
         ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
             ui.add_space(14.0);
-            ui.label(
-                RichText::new(concat!("v", env!("CARGO_PKG_VERSION"), " · GPL-3.0"))
-                    .small()
-                    .color(p.text_faint),
+            let version = ui.add(
+                egui::Label::new(RichText::new(crate::VERSION).small().color(p.text_faint))
+                    .truncate()
+                    .sense(Sense::click()),
             );
+            if version
+                .on_hover_text(format!("Hematite {} · GPL-3.0-or-later\nClick to copy", crate::VERSION))
+                .clicked()
+            {
+                ui.ctx().copy_text(crate::VERSION.to_string());
+            }
+            w::chip(ui, "PRE-ALPHA", p.warning)
+                .on_hover_text("Hematite runs test programs, not games yet. See the roadmap.");
             ui.add_space(8.0);
             if let Some(name) = self.running_title().map(str::to_owned) {
                 let elapsed = self

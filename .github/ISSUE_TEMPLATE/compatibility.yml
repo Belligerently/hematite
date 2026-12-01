@@ -59,8 +59,8 @@ body:
   - type: input
     id: version
     attributes:
-      label: Hematite version / commit
-      placeholder: "e.g. 0.1.0 at 7df818a"
+      label: Hematite version
+      placeholder: "e.g. 2026.12.2-dev+45f2ecf (from hematite --version or the app sidebar)"
     validations:
       required: true
   - type: input

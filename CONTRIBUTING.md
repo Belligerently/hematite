@@ -174,6 +174,44 @@ return a plausible success value and leave a comment explaining why.
 - By contributing you agree your contribution is licensed under
   GPL-3.0-or-later.
 
+## Versioning
+
+Hematite uses **date versions**, `YYYY.MM.N`:
+
+- `YYYY.MM` is the year and month of the release. `N` counts releases within
+  that month, starting at 1: `2026.12.1`, `2026.12.2`, then `2027.1.1`.
+  Months have no leading zero, because Cargo versions don't allow one.
+- The version lives once, in the workspace `Cargo.toml`
+  (`[workspace.package] version`). Every crate inherits it.
+- Builds stamp their full version at compile time (`build-support/version.rs`):
+
+  | Build | Version shown |
+  |---|---|
+  | Release (HEAD tagged `v<version>`, clean tree, or `HEMATITE_RELEASE=1`) | `2026.12.1` |
+  | Any other build | `2026.12.2-dev+45f2ecf` |
+  | With uncommitted changes | `2026.12.2-dev+45f2ecf.dirty` |
+
+  `hematite --version`, the app sidebar and the first line of every console
+  run show it. Bug and compatibility reports should include it.
+
+**Cutting a release:**
+
+1. Make sure `main` is green and the version in `Cargo.toml` is the one you
+   want to release (for example `2026.12.1`).
+2. Tag that commit and push the tag:
+   ```sh
+   git tag -a v2026.12.1 -m "Hematite 2026.12.1"
+   git push origin v2026.12.1
+   ```
+   The release workflow (`.github/workflows/release.yml`) checks the tag
+   matches `Cargo.toml`, runs the tests, builds the binaries and publishes a
+   GitHub pre-release with an x86-64 Linux tarball and its SHA-256.
+3. Bump `Cargo.toml` to the **next** version (`2026.12.2`, or `2027.1.1` in
+   a new month) and commit, so later builds read `2026.12.2-dev+…` (on their
+   way to the next release) rather than looking older than the release.
+
+Releases are marked pre-release while Hematite is pre-alpha.
+
 ## Reporting compatibility
 
 Use the **Compatibility report** issue template. The most useful parts are
