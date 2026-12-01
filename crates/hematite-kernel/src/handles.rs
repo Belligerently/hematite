@@ -1,13 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Guest HANDLE values.
+//! Guest HANDLE table and the waitable objects behind it.
 //!
-//! For now only the three standard streams exist. They are encoded so they can
-//! never collide with a real pointer or with INVALID_HANDLE_VALUE (-1). A proper
-//! handle table (files, events, threads...) replaces this once those exist.
+//! All waitable state lives under one lock with one condition variable.
+//! That keeps WaitForMultipleObjects simple and correct; it can be made
+//! finer-grained later if it shows up in profiles.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 pub type Handle = usize;
 
 pub const INVALID_HANDLE_VALUE: Handle = usize::MAX;
+/// GetCurrentProcess() / GetCurrentThread() pseudo-handles.
+pub const CURRENT_PROCESS: Handle = usize::MAX;
+pub const CURRENT_THREAD: Handle = usize::MAX - 1;
+
 const FD_HANDLE_BASE: Handle = 0x1000;
 
 /// STD_INPUT_HANDLE / STD_OUTPUT_HANDLE / STD_ERROR_HANDLE as passed in a DWORD.
@@ -21,11 +29,225 @@ pub fn std_handle(which: u32) -> Option<Handle> {
     Some(FD_HANDLE_BASE + fd * 4)
 }
 
-/// The host file descriptor behind a handle, if it is one of ours.
-pub fn fd_of(h: Handle) -> Option<i32> {
+/// The host file descriptor behind a standard-stream handle.
+pub fn std_fd_of(h: Handle) -> Option<i32> {
     if (FD_HANDLE_BASE..FD_HANDLE_BASE + 12).contains(&h) && (h - FD_HANDLE_BASE) % 4 == 0 {
         Some(((h - FD_HANDLE_BASE) / 4) as i32)
     } else {
         None
+    }
+}
+
+pub enum Object {
+    Event { manual_reset: bool, signaled: bool },
+    Thread { done: bool, exit_code: u32, suspended: bool },
+    Mutex { owner: u32, count: u32 },
+    Semaphore { count: i32, max: i32 },
+    File(Arc<crate::files::OpenFile>),
+}
+
+impl Object {
+    fn is_signaled(&self, tid: u32) -> bool {
+        match self {
+            Object::Event { signaled, .. } => *signaled,
+            Object::Thread { done, .. } => *done,
+            Object::Mutex { owner, .. } => *owner == 0 || *owner == tid,
+            Object::Semaphore { count, .. } => *count > 0,
+            Object::File(_) => true,
+        }
+    }
+
+    /// Side effects of a successful wait (auto-reset, ownership, counts).
+    fn consume(&mut self, tid: u32) {
+        match self {
+            Object::Event { manual_reset: false, signaled } => *signaled = false,
+            Object::Mutex { owner, count } => {
+                *owner = tid;
+                *count += 1;
+            }
+            Object::Semaphore { count, .. } => *count -= 1,
+            _ => {}
+        }
+    }
+}
+
+struct Entry {
+    obj: Object,
+    refs: u32,
+}
+
+pub struct Table {
+    next: Handle,
+    objects: HashMap<Handle, Entry>,
+}
+
+static TABLE: Mutex<Option<Table>> = Mutex::new(None);
+static CHANGED: Condvar = Condvar::new();
+
+pub fn lock() -> MutexGuard<'static, Option<Table>> {
+    TABLE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn table(g: &mut Option<Table>) -> &mut Table {
+    // Handle values are multiples of 4 like on Windows, starting well away
+    // from the std-stream range.
+    g.get_or_insert_with(|| Table { next: 0x10000, objects: HashMap::new() })
+}
+
+pub fn insert(obj: Object) -> Handle {
+    let mut g = lock();
+    let t = table(&mut g);
+    let h = t.next;
+    t.next += 4;
+    t.objects.insert(h, Entry { obj, refs: 1 });
+    h
+}
+
+/// Run `f` on the object behind `h` (with the table locked). Wakes waiters afterwards.
+pub fn with<R>(h: Handle, f: impl FnOnce(&mut Object) -> R) -> Option<R> {
+    let mut g = lock();
+    let r = table(&mut g).objects.get_mut(&h).map(|e| f(&mut e.obj));
+    drop(g);
+    CHANGED.notify_all();
+    r
+}
+
+pub fn close(h: Handle) -> bool {
+    let mut g = lock();
+    let t = table(&mut g);
+    match t.objects.get_mut(&h) {
+        Some(e) if e.refs > 1 => {
+            e.refs -= 1;
+            true
+        }
+        Some(_) => {
+            t.objects.remove(&h);
+            true
+        }
+        None => false,
+    }
+}
+
+pub fn duplicate(h: Handle) -> Option<Handle> {
+    let mut g = lock();
+    let e = table(&mut g).objects.get_mut(&h)?;
+    e.refs += 1;
+    Some(h)
+}
+
+pub fn current_tid() -> u32 {
+    unsafe { crate::sys::syscall(crate::sys::SYS_GETTID) as u32 }
+}
+
+pub enum WaitResult {
+    Object(usize),
+    Timeout,
+    Invalid,
+}
+
+/// WaitForSingleObject / WaitForMultipleObjects. `timeout_ms == u32::MAX` waits forever.
+pub fn wait(handles: &[Handle], wait_all: bool, timeout_ms: u32) -> WaitResult {
+    let tid = current_tid();
+    let deadline = (timeout_ms != u32::MAX).then(|| Instant::now() + Duration::from_millis(timeout_ms as u64));
+    let mut g = lock();
+    loop {
+        let t = table(&mut g);
+        if handles.iter().any(|h| !t.objects.contains_key(h)) {
+            return WaitResult::Invalid;
+        }
+        let ready: Vec<bool> = handles.iter().map(|h| t.objects[h].obj.is_signaled(tid)).collect();
+        if wait_all {
+            if ready.iter().all(|&r| r) {
+                for h in handles {
+                    t.objects.get_mut(h).unwrap().obj.consume(tid);
+                }
+                return WaitResult::Object(0);
+            }
+        } else if let Some(i) = ready.iter().position(|&r| r) {
+            t.objects.get_mut(&handles[i]).unwrap().obj.consume(tid);
+            return WaitResult::Object(i);
+        }
+        match deadline {
+            None => g = CHANGED.wait(g).unwrap_or_else(|e| e.into_inner()),
+            Some(d) => {
+                let now = Instant::now();
+                if now >= d {
+                    return WaitResult::Timeout;
+                }
+                g = CHANGED.wait_timeout(g, d - now).unwrap_or_else(|e| e.into_inner()).0;
+            }
+        }
+    }
+}
+
+/// Block until `cond` holds for the object behind `h` (used for CREATE_SUSPENDED).
+pub fn wait_until(h: Handle, cond: impl Fn(&Object) -> bool) {
+    let mut g = lock();
+    loop {
+        match table(&mut g).objects.get(&h) {
+            Some(e) if !cond(&e.obj) => g = CHANGED.wait(g).unwrap_or_else(|e| e.into_inner()),
+            _ => return,
+        }
+    }
+}
+
+// ------------------------------------------------------------------ critical sections
+
+/// CRITICAL_SECTION is a guest struct; we key our own recursive lock by its address.
+struct CritSec {
+    state: Mutex<(u32, u32)>, // (owner tid, recursion count)
+    cv: Condvar,
+}
+
+static CRIT: Mutex<Option<HashMap<usize, Arc<CritSec>>>> = Mutex::new(None);
+
+fn crit(addr: usize) -> Arc<CritSec> {
+    let mut g = CRIT.lock().unwrap_or_else(|e| e.into_inner());
+    g.get_or_insert_with(HashMap::new)
+        .entry(addr)
+        .or_insert_with(|| Arc::new(CritSec { state: Mutex::new((0, 0)), cv: Condvar::new() }))
+        .clone()
+}
+
+pub fn crit_init(addr: usize) {
+    let mut g = CRIT.lock().unwrap_or_else(|e| e.into_inner());
+    g.get_or_insert_with(HashMap::new)
+        .insert(addr, Arc::new(CritSec { state: Mutex::new((0, 0)), cv: Condvar::new() }));
+}
+
+pub fn crit_delete(addr: usize) {
+    let mut g = CRIT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(m) = g.as_mut() {
+        m.remove(&addr);
+    }
+}
+
+pub fn crit_enter(addr: usize, try_only: bool) -> bool {
+    let cs = crit(addr);
+    let me = current_tid();
+    let mut s = cs.state.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        if s.0 == 0 || s.0 == me {
+            s.0 = me;
+            s.1 += 1;
+            return true;
+        }
+        if try_only {
+            return false;
+        }
+        s = cs.cv.wait(s).unwrap_or_else(|e| e.into_inner());
+    }
+}
+
+pub fn crit_leave(addr: usize) {
+    let cs = crit(addr);
+    let mut s = cs.state.lock().unwrap_or_else(|e| e.into_inner());
+    if s.1 > 0 {
+        s.1 -= 1;
+        if s.1 == 0 {
+            s.0 = 0;
+            drop(s);
+            cs.cv.notify_one();
+        }
     }
 }

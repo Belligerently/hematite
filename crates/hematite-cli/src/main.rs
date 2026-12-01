@@ -10,11 +10,12 @@ const USAGE: &str = "\
 hematite - Linux-native Xbox One runtime (early development)
 
 USAGE:
-    hematite inspect <exe | dll | unpacked package dir>
-    hematite run     <exe | unpacked package dir>
+    hematite inspect <exe | dll | .appx/.msix | unpacked package dir>
+    hematite run     <exe | .appx/.msix | unpacked package dir>
 
-A package directory is an unpacked homebrew/dev-mode app containing
-AppxManifest.xml; its main executable is read from the manifest.";
+Packages (.appx, .msix and bundles) and unpacked package directories are
+read through AppxManifest.xml to find the main executable. Package files
+are extracted to ~/.cache/hematite/packages.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -106,12 +107,13 @@ fn inspect(path: &Path) -> Res<u8> {
 }
 
 fn run(path: &Path) -> Res<u8> {
-    let exe = find_executable(path)?;
+    let exe = hematite_package::prepare_for_run(&hematite_package::open(path)?)?;
     let data = std::fs::read(&exe).map_err(|e| format!("{}: {e}", exe.display()))?;
     let pe = PeFile::parse(&data)?;
     if pe.is_dll() {
         return Err("cannot run a DLL directly".into());
     }
+    hematite_kernel::set_args(vec![guest_path(&exe)]);
     let image = hematite_loader::load(&pe, &resolve)?;
     eprintln!(
         "hematite: loaded {} at {:#x}{} ({} unimplemented imports)",
@@ -123,4 +125,10 @@ fn run(path: &Path) -> Res<u8> {
     let code = hematite_loader::run(&image)?;
     eprintln!("hematite: guest returned {code}");
     Ok(code as u8)
+}
+
+/// How the guest sees its own path: a Windows-style absolute path.
+fn guest_path(exe: &Path) -> String {
+    let abs = std::fs::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
+    format!("C:{}", abs.display()).replace('/', "\\")
 }

@@ -2,7 +2,6 @@
 ; Written by hand from public Win32 names; no Microsoft files are used.
 LIBRARY kernelx.dll
 EXPORTS
-    CreateEventW
     ExitProcess
     GetCurrentProcessId
     GetCurrentThreadId

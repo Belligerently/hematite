@@ -76,7 +76,7 @@ pub struct Session {
 impl Session {
     pub fn start(
         title: &str,
-        executable: &Path,
+        title_path: &Path,
         force_relocate: bool,
         log: &SharedLog,
         repaint: impl Fn() + Send + Sync + 'static,
@@ -84,7 +84,7 @@ impl Session {
         let me = std::env::current_exe().map_err(|e| format!("locating hematite-gui: {e}"))?;
         let mut child = Command::new(me)
             .arg(GUEST_ARG)
-            .arg(executable)
+            .arg(title_path)
             .env("HEMATITE_FORCE_RELOCATE", if force_relocate { "1" } else { "0" })
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -92,7 +92,7 @@ impl Session {
             .spawn()
             .map_err(|e| format!("starting guest process: {e}"))?;
 
-        log.lock().unwrap().push(Stream::Info, format!("starting {title} ({})", executable.display()));
+        log.lock().unwrap().push(Stream::Info, format!("starting {title} ({})", title_path.display()));
         let repaint = Arc::new(repaint);
         pump(child.stdout.take().unwrap(), Stream::Stdout, log.clone(), repaint.clone());
         pump(child.stderr.take().unwrap(), Stream::Stderr, log.clone(), repaint);
@@ -166,12 +166,20 @@ fn pump(
     });
 }
 
-/// Body of the `__run-guest` child process: load and run, then exit.
-pub fn guest_main(path: PathBuf) -> std::process::ExitCode {
+/// Body of the `__run-guest` child process: prepare the title (extracting
+/// package files if needed), load it and run it, then exit.
+pub fn guest_main(title_path: PathBuf) -> std::process::ExitCode {
     use std::process::ExitCode;
     let result = (|| -> Result<u32, String> {
+        let title = hematite_package::open(&title_path)?;
+        if title.path.is_file() && hematite_package::appx::is_package_file(&title.path) {
+            eprintln!("hematite: extracting package…");
+        }
+        let path = hematite_package::prepare_for_run(&title)?;
         let data = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let pe = hematite_pe::PeFile::parse(&data).map_err(|e| e.to_string())?;
+        let abs = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        hematite_kernel::set_args(vec![format!("C:{}", abs.display()).replace('/', "\\")]);
         let image = hematite_loader::load(&pe, &hematite_kernel::resolve_import).map_err(|e| e.to_string())?;
         eprintln!(
             "hematite: loaded at {:#x}{} ({} unimplemented imports)",

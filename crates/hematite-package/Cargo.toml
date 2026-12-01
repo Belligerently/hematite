@@ -7,3 +7,4 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }

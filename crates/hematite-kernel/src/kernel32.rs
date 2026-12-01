@@ -17,9 +17,9 @@ use crate::handles::{self, Handle, INVALID_HANDLE_VALUE};
 use crate::sys;
 use crate::ExportAddr;
 
-type BOOL = i32;
-const TRUE: BOOL = 1;
-const FALSE: BOOL = 0;
+pub(crate) type BOOL = i32;
+pub(crate) const TRUE: BOOL = 1;
+pub(crate) const FALSE: BOOL = 0;
 
 const ERROR_INVALID_HANDLE: u32 = 6;
 const ERROR_NOT_ENOUGH_MEMORY: u32 = 8;
@@ -29,7 +29,7 @@ thread_local! {
     static LAST_ERROR: Cell<u32> = const { Cell::new(0) };
 }
 
-fn set_error(e: u32) {
+pub(crate) fn set_error(e: u32) {
     LAST_ERROR.with(|c| c.set(e));
 }
 
@@ -44,9 +44,8 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
     }
     table!(
         GetStdHandle,
-        WriteFile,
         WriteConsoleA,
-        ReadFile,
+        WriteConsoleW,
         ExitProcess,
         GetLastError,
         SetLastError,
@@ -70,6 +69,9 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
         VirtualAlloc,
         VirtualFree,
     )
+    .or_else(|| crate::sync::resolve(name))
+    .or_else(|| crate::files::resolve(name))
+    .or_else(|| crate::process::resolve(name))
 }
 
 // ---------------------------------------------------------------- console / files
@@ -81,55 +83,41 @@ extern "win64" fn GetStdHandle(which: u32) -> Handle {
     })
 }
 
-extern "win64" fn WriteFile(
-    h: Handle,
-    buf: *const c_void,
-    len: u32,
-    written: *mut u32,
-    _overlapped: *mut c_void,
-) -> BOOL {
-    let Some(fd) = handles::fd_of(h) else {
-        set_error(ERROR_INVALID_HANDLE);
-        return FALSE;
-    };
-    let n = unsafe { sys::write(fd, buf, len as usize) };
-    if !written.is_null() {
-        unsafe { *written = n.max(0) as u32 };
-    }
-    if n < 0 {
-        set_error(ERROR_INVALID_HANDLE);
-        FALSE
-    } else {
-        TRUE
-    }
-}
-
-extern "win64" fn WriteConsoleA(
+unsafe extern "win64" fn WriteConsoleA(
     h: Handle,
     buf: *const c_void,
     len: u32,
     written: *mut u32,
     _reserved: *mut c_void,
 ) -> BOOL {
-    WriteFile(h, buf, len, written, std::ptr::null_mut())
-}
-
-extern "win64" fn ReadFile(
-    h: Handle,
-    buf: *mut c_void,
-    len: u32,
-    read: *mut u32,
-    _overlapped: *mut c_void,
-) -> BOOL {
-    let Some(fd) = handles::fd_of(h) else {
+    let Some(fd) = handles::std_fd_of(h) else {
         set_error(ERROR_INVALID_HANDLE);
         return FALSE;
     };
-    let n = unsafe { sys::read(fd, buf, len as usize) };
-    if !read.is_null() {
-        unsafe { *read = n.max(0) as u32 };
+    let n = sys::write(fd, buf, len as usize);
+    if !written.is_null() {
+        *written = n.max(0) as u32;
     }
-    if n < 0 { FALSE } else { TRUE }
+    BOOL::from(n >= 0)
+}
+
+unsafe extern "win64" fn WriteConsoleW(
+    h: Handle,
+    buf: *const u16,
+    len: u32,
+    written: *mut u32,
+    _reserved: *mut c_void,
+) -> BOOL {
+    let Some(fd) = handles::std_fd_of(h) else {
+        set_error(ERROR_INVALID_HANDLE);
+        return FALSE;
+    };
+    let text = String::from_utf16_lossy(std::slice::from_raw_parts(buf, len as usize));
+    let n = sys::write(fd, text.as_ptr().cast(), text.len());
+    if !written.is_null() {
+        *written = if n >= 0 { len } else { 0 };
+    }
+    BOOL::from(n >= 0)
 }
 
 extern "win64" fn OutputDebugStringA(s: *const c_char) {
@@ -143,7 +131,7 @@ extern "win64" fn OutputDebugStringA(s: *const c_char) {
 // ---------------------------------------------------------------- process / thread
 
 extern "win64" fn ExitProcess(code: u32) -> ! {
-    let _ = std::io::stdout().flush();
+    crate::crt::stdio::flush_all();
     std::process::exit(code as i32)
 }
 
@@ -156,11 +144,11 @@ extern "win64" fn SetLastError(e: u32) {
 }
 
 extern "win64" fn GetCurrentProcess() -> Handle {
-    usize::MAX // (HANDLE)-1
+    handles::CURRENT_PROCESS
 }
 
 extern "win64" fn GetCurrentThread() -> Handle {
-    usize::MAX - 1 // (HANDLE)-2
+    handles::CURRENT_THREAD
 }
 
 extern "win64" fn GetCurrentProcessId() -> u32 {

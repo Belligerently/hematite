@@ -1,0 +1,4 @@
+; A DLL Hematite will never implement, so trap.exe always hits a missing import.
+LIBRARY hematite_test_missing.dll
+EXPORTS
+    DeliberatelyMissing

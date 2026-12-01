@@ -183,7 +183,7 @@ impl HematiteApp {
             s.stop();
         }
         let repaint = ctx.clone();
-        match Session::start(&title.name, &title.executable, self.settings.force_relocate, &self.log, move || {
+        match Session::start(&title.name, &title.path, self.settings.force_relocate, &self.log, move || {
             repaint.request_repaint()
         }) {
             Ok(s) => {

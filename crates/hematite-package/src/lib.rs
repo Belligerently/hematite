@@ -8,6 +8,8 @@
 
 use std::path::{Path, PathBuf};
 
+pub mod appx;
+
 /// The fields of `AppxManifest.xml` Hematite cares about.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Manifest {
@@ -71,7 +73,7 @@ fn start_tag<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
     }
 }
 
-fn attr(tag_body: &str, name: &str) -> Option<String> {
+pub(crate) fn attr(tag_body: &str, name: &str) -> Option<String> {
     let mut rest = tag_body;
     loop {
         let i = rest.find(name)?;
@@ -126,8 +128,17 @@ pub struct Title {
     pub kind: TitleKind,
 }
 
-/// Resolve a user-supplied path (package dir or exe) to a title.
+/// Resolve a user-supplied path (package dir, package file or exe) to a title.
 pub fn open(path: &Path) -> Result<Title, String> {
+    if path.is_file() && appx::is_package_file(path) {
+        let (m, exe) = appx::open(path)?;
+        return Ok(Title {
+            name: m.title().to_string(),
+            path: path.to_path_buf(),
+            executable: exe,
+            kind: TitleKind::Package(m),
+        });
+    }
     if path.is_dir() {
         let m = Manifest::load(path)?;
         Ok(Title {
@@ -146,8 +157,19 @@ pub fn open(path: &Path) -> Result<Title, String> {
     }
 }
 
+/// Get a title ready to run and return its executable. Package files
+/// (`.appx`, `.msix`, bundles) are fully extracted into the cache first so
+/// the title can find its DLLs and assets.
+pub fn prepare_for_run(title: &Title) -> Result<PathBuf, String> {
+    if title.path.is_file() && appx::is_package_file(&title.path) {
+        appx::extract_all(&title.path)?;
+    }
+    Ok(title.executable.clone())
+}
+
 /// Find titles under `root`: package directories (anything with an
-/// AppxManifest.xml) and loose `.exe` files outside packages.
+/// AppxManifest.xml), package files (.appx/.msix and bundles) and loose
+/// `.exe` files outside packages.
 pub fn scan(root: &Path, max_depth: usize) -> Vec<Title> {
     let mut out = Vec::new();
     scan_dir(root, max_depth, &mut out);
@@ -170,7 +192,7 @@ fn scan_dir(dir: &Path, depth: usize, out: &mut Vec<Title>) {
             if depth > 0 {
                 scan_dir(&p, depth - 1, out);
             }
-        } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
+        } else if appx::is_package_file(&p) || p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
             if let Ok(t) = open(&p) {
                 out.push(t);
             }

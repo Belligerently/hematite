@@ -2,7 +2,8 @@
 
 A Linux-native, open-source Xbox One runtime, written in Rust.
 
-> Early development. Hematite runs tiny homebrew test programs, not games.
+> Early development. Hematite runs small homebrew test programs (C runtime,
+> threads, files), not games yet.
 
 ## How it works
 
@@ -15,15 +16,18 @@ kernel. The CPU is ordinary x86-64, so Hematite does **not** emulate a CPU. It:
    `hematite-kernel`),
 3. runs it directly on a thread whose GS segment points at a Windows-style TEB.
 
-Graphics (D3D11.X / D3D12.X → Vulkan), audio, input and the rest of the
-system APIs come later.
+Implemented so far: the core of `kernelx`/`kernel32` (memory, heaps, threads,
+events, mutexes, semaphores, critical sections, TLS, files, modules) and the
+C runtime (`msvcrt`, `ucrtbase`, `api-ms-win-crt-*`: startup, stdio,
+printf-family formatting, strings, math). Graphics (D3D11.X / D3D12.X →
+Vulkan), the UWP app model, audio and input come next.
 
 | Crate | Purpose |
 |---|---|
 | `hematite-pe` | Dependency-free, bounds-checked PE32+ parser |
 | `hematite-loader` | Maps, relocates and links images; guest threads and TEB/PEB |
 | `hematite-kernel` | HLE of `kernelx` / `kernel32` / `api-ms-win-core-*` exports |
-| `hematite-package` | Reads `AppxManifest.xml` and scans folders for titles |
+| `hematite-package` | Opens `.appx`/`.msix` packages and bundles, reads `AppxManifest.xml`, scans folders |
 | `hematite-cli` | The `hematite` command |
 | `hematite-gui` | Desktop app (egui): library, launcher, log, inspector, settings |
 
@@ -33,10 +37,10 @@ system APIs come later.
 cargo build
 ```
 
-The homebrew test programs need mingw-w64 (`sudo dnf install mingw64-gcc`):
+The test programs need mingw-w64 and zip (`sudo dnf install mingw64-gcc zip`).
+`cargo test` builds them automatically:
 
 ```sh
-make -C tests/homebrew/hello
 cargo test
 ```
 
@@ -45,6 +49,7 @@ cargo test
 ```sh
 hematite inspect path/to/title.exe        # headers, sections, imports (+ = implemented)
 hematite run     path/to/title.exe
+hematite run     path/to/package.appx      # .appx/.msix/bundles, extracted to ~/.cache/hematite
 hematite run     path/to/unpacked-package/ # reads Executable= from AppxManifest.xml
 ```
 

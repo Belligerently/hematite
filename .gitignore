@@ -1,5 +1,6 @@
 /target
 tests/homebrew/*/build/
+tests/homebrew/*/build-appx/
 
 # Never commit game content, dumps, keys or console firmware.
 *.xvd

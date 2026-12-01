@@ -10,6 +10,10 @@ fn homebrew_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/homebrew/hello")
 }
 
+fn crt_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/homebrew/crt")
+}
+
 /// Build once per test binary; parallel `make` runs would race on dlltool's temp files.
 fn build_titles() -> Option<PathBuf> {
     static BUILT: OnceLock<Option<PathBuf>> = OnceLock::new();
@@ -18,7 +22,8 @@ fn build_titles() -> Option<PathBuf> {
 
 fn build_titles_uncached() -> Option<PathBuf> {
     let dir = homebrew_dir();
-    let ok = Command::new("make").arg("-C").arg(&dir).arg("all").output().ok()?.status.success();
+    let make = |d: &PathBuf| Command::new("make").arg("-C").arg(d).arg("all").output().is_ok_and(|o| o.status.success());
+    let ok = make(&dir) && make(&crt_dir());
     if !ok {
         eprintln!("skipping: could not build homebrew titles (is mingw-w64 installed?)");
         return None;
@@ -42,9 +47,36 @@ fn hello_runs_at_preferred_and_relocated_base() {
 }
 
 #[test]
+fn runs_from_appx_package() {
+    let Some(build) = build_titles() else { return };
+    let appx = build.parent().unwrap().join("build-appx/HelloHomebrew.appx");
+    let cache = build.parent().unwrap().join("build-appx/cache");
+    let out = hematite().arg("run").arg(&appx).env("XDG_CACHE_HOME", &cache).output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("all checks passed"), "{stdout}");
+
+    let out = hematite().arg("inspect").arg(&appx).env("XDG_CACHE_HOME", &cache).output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("kernelx.dll"));
+}
+
+#[test]
 fn unimplemented_import_is_reported_by_name() {
     let Some(build) = build_titles() else { return };
     let out = hematite().arg("run").arg(build.join("trap.exe")).output().unwrap();
     assert_eq!(out.status.code(), Some(70));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("kernelx.dll!CreateEventW"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("hematite_test_missing.dll!DeliberatelyMissing"));
+}
+
+#[test]
+fn c_runtime_stand_ins_pass() {
+    let Some(_) = build_titles() else { return };
+    let build = crt_dir().join("build");
+    for exe in ["crt.exe", "crt-msvcrt.exe"] {
+        let out = hematite().arg("run").arg(build.join(exe)).current_dir(&build).output().unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{exe}\n{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
+        assert!(stdout.contains("all checks passed"), "{exe}\n{stdout}");
+        assert!(!stdout.contains("FAIL"), "{exe}\n{stdout}");
+    }
 }

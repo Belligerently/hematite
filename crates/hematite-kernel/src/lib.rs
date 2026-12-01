@@ -10,9 +10,15 @@
 //! Anything not listed in [`resolve`] is reported by the loader as an
 //! unimplemented import the first time the guest calls it.
 
+pub mod crt;
+mod files;
 mod handles;
 mod kernel32;
+mod process;
+mod sync;
 mod sys;
+
+pub use crt::set_args;
 
 /// Address of a host function a guest can call.
 pub type ExportAddr = usize;
@@ -26,6 +32,12 @@ pub fn dll_family(dll: &str) -> String {
     if stem == "kernelx" || stem == "kernel32" || stem == "kernelbase" {
         return "kernel".into();
     }
+    if stem == "msvcrt" || stem == "ucrtbase" || stem == "ucrtbased" || stem.starts_with("vcruntime140") {
+        return "crt".into();
+    }
+    if stem.starts_with("api-ms-win-crt-") {
+        return "crt".into();
+    }
     if let Some(set) = stem.strip_prefix("api-ms-win-") {
         if set.starts_with("core-") {
             return "kernel".into();
@@ -38,6 +50,7 @@ pub fn dll_family(dll: &str) -> String {
 pub fn resolve(dll: &str, name: &str) -> Option<ExportAddr> {
     match dll_family(dll).as_str() {
         "kernel" => kernel32::resolve(name),
+        "crt" => crt::resolve(name),
         _ => None,
     }
 }

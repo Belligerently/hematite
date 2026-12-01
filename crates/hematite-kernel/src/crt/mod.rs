@@ -1,0 +1,996 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The Microsoft C runtime: `msvcrt.dll`, `ucrtbase.dll` and the
+//! `api-ms-win-crt-*` API sets, plus `vcruntime140*.dll`.
+//!
+//! UWP titles link the Universal CRT; mingw-built homebrew links msvcrt.
+//! Both are served from the same implementation, keyed by export name.
+
+#![allow(non_snake_case, non_upper_case_globals, clippy::missing_safety_doc)]
+
+pub mod format;
+pub mod stdio;
+mod variadic;
+
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::ffi::{c_char, c_void, CString};
+use std::sync::{Mutex, OnceLock};
+
+use format::Args;
+use variadic::variadic;
+
+use crate::ExportAddr;
+
+// ------------------------------------------------------------------ libc
+
+mod libc {
+    use std::ffi::{c_char, c_int, c_long, c_void};
+    extern "C" {
+        pub fn malloc(n: usize) -> *mut c_void;
+        pub fn calloc(n: usize, s: usize) -> *mut c_void;
+        pub fn realloc(p: *mut c_void, n: usize) -> *mut c_void;
+        pub fn free(p: *mut c_void);
+        pub fn malloc_usable_size(p: *mut c_void) -> usize;
+        pub fn posix_memalign(out: *mut *mut c_void, align: usize, n: usize) -> c_int;
+        pub fn memcpy(d: *mut c_void, s: *const c_void, n: usize) -> *mut c_void;
+        pub fn memmove(d: *mut c_void, s: *const c_void, n: usize) -> *mut c_void;
+        pub fn memset(d: *mut c_void, c: c_int, n: usize) -> *mut c_void;
+        pub fn memcmp(a: *const c_void, b: *const c_void, n: usize) -> c_int;
+        pub fn memchr(s: *const c_void, c: c_int, n: usize) -> *mut c_void;
+        pub fn strlen(s: *const c_char) -> usize;
+        pub fn strnlen(s: *const c_char, n: usize) -> usize;
+        pub fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
+        pub fn strncmp(a: *const c_char, b: *const c_char, n: usize) -> c_int;
+        pub fn strcasecmp(a: *const c_char, b: *const c_char) -> c_int;
+        pub fn strncasecmp(a: *const c_char, b: *const c_char, n: usize) -> c_int;
+        pub fn strcpy(d: *mut c_char, s: *const c_char) -> *mut c_char;
+        pub fn strncpy(d: *mut c_char, s: *const c_char, n: usize) -> *mut c_char;
+        pub fn strcat(d: *mut c_char, s: *const c_char) -> *mut c_char;
+        pub fn strncat(d: *mut c_char, s: *const c_char, n: usize) -> *mut c_char;
+        pub fn strchr(s: *const c_char, c: c_int) -> *mut c_char;
+        pub fn strrchr(s: *const c_char, c: c_int) -> *mut c_char;
+        pub fn strstr(h: *const c_char, n: *const c_char) -> *mut c_char;
+        pub fn strspn(s: *const c_char, a: *const c_char) -> usize;
+        pub fn strcspn(s: *const c_char, r: *const c_char) -> usize;
+        pub fn strpbrk(s: *const c_char, a: *const c_char) -> *mut c_char;
+        pub fn strdup(s: *const c_char) -> *mut c_char;
+        pub fn strtol(s: *const c_char, end: *mut *mut c_char, base: c_int) -> c_long;
+        pub fn strtoll(s: *const c_char, end: *mut *mut c_char, base: c_int) -> i64;
+        pub fn strtoull(s: *const c_char, end: *mut *mut c_char, base: c_int) -> u64;
+        pub fn strtod(s: *const c_char, end: *mut *mut c_char) -> f64;
+        pub fn strtof(s: *const c_char, end: *mut *mut c_char) -> f32;
+        pub fn unlink(p: *const c_char) -> c_int;
+        pub fn rename(a: *const c_char, b: *const c_char) -> c_int;
+        pub fn time(t: *mut i64) -> i64;
+        pub fn clock() -> c_long;
+        pub fn __errno_location() -> *mut c_int;
+    }
+}
+
+// ------------------------------------------------------------------ export table
+
+pub fn resolve(name: &str) -> Option<ExportAddr> {
+    macro_rules! table {
+        ($($f:ident),* $(,)?) => {
+            match name {
+                $(stringify!($f) => return Some($f as *const () as usize),)*
+                _ => {}
+            }
+        };
+    }
+    table!(
+        // startup / process
+        __set_app_type, _set_app_type, __setusermatherr, __getmainargs, __wgetmainargs, _initterm, _initterm_e,
+        _amsg_exit, _cexit, _c_exit, exit, _exit, abort, atexit, _onexit, _crt_atexit, _lock, _unlock,
+        __C_specific_handler, signal, _errno, __p___argc, __p___argv, __p___wargv, _configure_narrow_argv,
+        _configure_wide_argv, _initialize_narrow_environment, _initialize_wide_environment,
+        _get_initial_narrow_environment, _register_onexit_function, _initialize_onexit_table,
+        _execute_onexit_table, _seh_filter_exe, __p__commode, __p__fmode, _set_fmode, _configthreadlocale,
+        _set_new_mode, _register_thread_local_exe_atexit_callback, terminate, _invalid_parameter_noinfo,
+        _invalid_parameter_noinfo_noreturn, __iob_func, __acrt_iob_func, _crt_at_quick_exit, _cexit,
+        __std_terminate,
+        // locale
+        ___lc_codepage_func, ___mb_cur_max_func, localeconv, setlocale, _create_locale, _free_locale,
+        // stdio
+        fopen, _wfopen, fopen_s, fclose, fflush, fputc, putc, _fputc_nolock, putchar, fputs, puts, fwrite, fread,
+        fgets, fgetc, getc, ungetc, feof, ferror, clearerr, fseek, _fseeki64, ftell, _ftelli64, rewind, setvbuf,
+        remove, _unlink, rename, vfprintf, vprintf, vsprintf, vsnprintf, _vsnprintf, _vscprintf,
+        __stdio_common_vfprintf, __stdio_common_vsprintf, _fileno, fileno,
+        // strings
+        memcpy, memmove, memset, memcmp, memchr, strlen, strnlen, strcmp, strncmp, strcpy, strncpy, strcat,
+        strncat, strchr, strrchr, strstr, strspn, strcspn, strpbrk, strdup, _strdup, _stricmp, _strnicmp,
+        _strcmpi, wcslen, wcscmp, wcscpy, wcschr, tolower, toupper, isalpha, isdigit, isspace, isalnum, isupper,
+        islower, isxdigit, isprint, ispunct, atoi, atol, atoll, strtol, strtoul, strtoll, strtoull, _strtoi64,
+        _strtoui64, strtod, strtof, atof, strerror, getenv, qsort,
+        // memory
+        malloc, calloc, realloc, free, _msize, _aligned_malloc, _aligned_free, _recalloc,
+        // math
+        sqrt, sin, cos, tan, asin, acos, atan, atan2, pow, exp, log, log10, log2, floor, ceil, fabs, fmod, ldexp,
+        round, trunc, sqrtf, sinf, cosf, tanf, atan2f, powf, expf, logf, floorf, ceilf, fabsf, fmodf, roundf,
+        // time
+        time, _time64, _time32, clock,
+    );
+    // Data exports: the IAT gets the variable's address.
+    match name {
+        "__initenv" => Some(std::ptr::addr_of!(INITENV) as usize),
+        "_commode" => Some(std::ptr::addr_of!(COMMODE) as usize),
+        "_fmode" => Some(std::ptr::addr_of!(FMODE) as usize),
+        "_iob" => Some(stdio::iob_base()),
+        "printf" => Some(printf_thunk as *const () as usize),
+        "fprintf" => Some(fprintf_thunk as *const () as usize),
+        "sprintf" => Some(sprintf_thunk as *const () as usize),
+        "snprintf" => Some(snprintf_thunk as *const () as usize),
+        "_snprintf" => Some(_snprintf_thunk as *const () as usize),
+        _ => None,
+    }
+}
+
+// ------------------------------------------------------------------ process & startup
+
+static mut INITENV: *mut *mut c_char = std::ptr::null_mut();
+static mut COMMODE: i32 = 0;
+static mut FMODE: i32 = 0;
+
+thread_local! {
+    static ERRNO: Cell<i32> = const { Cell::new(0) };
+}
+
+pub fn set_errno(e: i32) {
+    ERRNO.with(|c| c.set(e));
+}
+
+static ARGS: OnceLock<Vec<String>> = OnceLock::new();
+
+/// Set the guest's command line (argv[0] first). Call before running the title.
+pub fn set_args(args: Vec<String>) {
+    let _ = ARGS.set(args);
+}
+
+pub fn args() -> &'static [String] {
+    ARGS.get().map(Vec::as_slice).unwrap_or(&[])
+}
+
+struct Argv {
+    argc: i32,
+    argv: *mut *mut c_char,
+    wargv: *mut *mut u16,
+    envp: *mut *mut c_char,
+}
+unsafe impl Send for Argv {}
+unsafe impl Sync for Argv {}
+
+fn argv() -> &'static Argv {
+    static A: OnceLock<Argv> = OnceLock::new();
+    A.get_or_init(|| {
+        let mut list: Vec<String> = args().to_vec();
+        if list.is_empty() {
+            list.push("title.exe".into());
+        }
+        let narrow: Vec<*mut c_char> = list
+            .iter()
+            .map(|s| CString::new(s.as_str()).unwrap_or_default().into_raw())
+            .chain(std::iter::once(std::ptr::null_mut()))
+            .collect();
+        let wide: Vec<*mut u16> = list
+            .iter()
+            .map(|s| Box::leak(s.encode_utf16().chain([0]).collect::<Vec<_>>().into_boxed_slice()).as_mut_ptr())
+            .chain(std::iter::once(std::ptr::null_mut()))
+            .collect();
+        let env: Vec<*mut c_char> = vec![std::ptr::null_mut()];
+        Argv {
+            argc: list.len() as i32,
+            argv: Box::leak(narrow.into_boxed_slice()).as_mut_ptr(),
+            wargv: Box::leak(wide.into_boxed_slice()).as_mut_ptr(),
+            envp: Box::leak(env.into_boxed_slice()).as_mut_ptr(),
+        }
+    })
+}
+
+static mut ARGC_VAR: i32 = 0;
+static mut ARGV_VAR: *mut *mut c_char = std::ptr::null_mut();
+static mut WARGV_VAR: *mut *mut u16 = std::ptr::null_mut();
+
+extern "win64" fn __set_app_type(_t: i32) {}
+extern "win64" fn _set_app_type(_t: i32) {}
+extern "win64" fn __setusermatherr(_f: usize) {}
+extern "win64" fn _set_new_mode(_m: i32) -> i32 {
+    0
+}
+extern "win64" fn _configthreadlocale(_m: i32) -> i32 {
+    0
+}
+extern "win64" fn _set_fmode(m: i32) -> i32 {
+    unsafe { FMODE = m };
+    0
+}
+extern "win64" fn __p__commode() -> *mut i32 {
+    std::ptr::addr_of_mut!(COMMODE)
+}
+extern "win64" fn __p__fmode() -> *mut i32 {
+    std::ptr::addr_of_mut!(FMODE)
+}
+
+unsafe extern "win64" fn __getmainargs(
+    argc: *mut i32,
+    argvp: *mut *mut *mut c_char,
+    envp: *mut *mut *mut c_char,
+    _expand: i32,
+    _startup: *mut c_void,
+) -> i32 {
+    let a = argv();
+    *argc = a.argc;
+    *argvp = a.argv;
+    *envp = a.envp;
+    INITENV = a.envp;
+    0
+}
+
+unsafe extern "win64" fn __wgetmainargs(
+    argc: *mut i32,
+    argvp: *mut *mut *mut u16,
+    envp: *mut *mut *mut u16,
+    _expand: i32,
+    _startup: *mut c_void,
+) -> i32 {
+    static EMPTY: [usize; 1] = [0];
+    let a = argv();
+    *argc = a.argc;
+    *argvp = a.wargv;
+    *envp = EMPTY.as_ptr() as *mut *mut u16;
+    0
+}
+
+extern "win64" fn _configure_narrow_argv(_mode: i32) -> i32 {
+    let a = argv();
+    unsafe {
+        ARGC_VAR = a.argc;
+        ARGV_VAR = a.argv;
+    }
+    0
+}
+extern "win64" fn _configure_wide_argv(_mode: i32) -> i32 {
+    let a = argv();
+    unsafe {
+        ARGC_VAR = a.argc;
+        WARGV_VAR = a.wargv;
+    }
+    0
+}
+extern "win64" fn __p___argc() -> *mut i32 {
+    _configure_narrow_argv(0);
+    std::ptr::addr_of_mut!(ARGC_VAR)
+}
+extern "win64" fn __p___argv() -> *mut *mut *mut c_char {
+    _configure_narrow_argv(0);
+    std::ptr::addr_of_mut!(ARGV_VAR)
+}
+extern "win64" fn __p___wargv() -> *mut *mut *mut u16 {
+    _configure_wide_argv(0);
+    std::ptr::addr_of_mut!(WARGV_VAR)
+}
+extern "win64" fn _initialize_narrow_environment() -> i32 {
+    unsafe { INITENV = argv().envp };
+    0
+}
+extern "win64" fn _initialize_wide_environment() -> i32 {
+    0
+}
+extern "win64" fn _get_initial_narrow_environment() -> *mut *mut c_char {
+    argv().envp
+}
+
+type GuestFn = extern "win64" fn();
+type GuestFnInt = extern "win64" fn() -> i32;
+
+unsafe extern "win64" fn _initterm(begin: *const usize, end: *const usize) {
+    let mut p = begin;
+    while p < end {
+        if *p != 0 {
+            let f: GuestFn = std::mem::transmute(*p);
+            f();
+        }
+        p = p.add(1);
+    }
+}
+
+unsafe extern "win64" fn _initterm_e(begin: *const usize, end: *const usize) -> i32 {
+    let mut p = begin;
+    while p < end {
+        if *p != 0 {
+            let f: GuestFnInt = std::mem::transmute(*p);
+            let r = f();
+            if r != 0 {
+                return r;
+            }
+        }
+        p = p.add(1);
+    }
+    0
+}
+
+static AT_EXIT: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+fn run_atexit() {
+    loop {
+        let f = AT_EXIT.lock().unwrap_or_else(|e| e.into_inner()).pop();
+        match f {
+            Some(f) => {
+                let f: GuestFn = unsafe { std::mem::transmute(f) };
+                f();
+            }
+            None => break,
+        }
+    }
+}
+
+/// Called by `exit` and `ExitProcess`: run handlers, flush, leave.
+pub fn process_exit(code: i32) -> ! {
+    run_atexit();
+    stdio::flush_all();
+    std::process::exit(code)
+}
+
+extern "win64" fn atexit(f: usize) -> i32 {
+    AT_EXIT.lock().unwrap_or_else(|e| e.into_inner()).push(f);
+    0
+}
+extern "win64" fn _crt_atexit(f: usize) -> i32 {
+    atexit(f)
+}
+extern "win64" fn _crt_at_quick_exit(_f: usize) -> i32 {
+    0
+}
+extern "win64" fn _onexit(f: usize) -> usize {
+    atexit(f);
+    f
+}
+extern "win64" fn _register_thread_local_exe_atexit_callback(_f: usize) {}
+
+/// `_onexit_table_t { first, last, end }` (UCRT).
+#[repr(C)]
+struct OnexitTable {
+    first: *mut usize,
+    last: *mut usize,
+    end: *mut usize,
+}
+
+unsafe extern "win64" fn _initialize_onexit_table(t: *mut OnexitTable) -> i32 {
+    if t.is_null() {
+        return -1;
+    }
+    (*t).first = std::ptr::null_mut();
+    (*t).last = std::ptr::null_mut();
+    (*t).end = std::ptr::null_mut();
+    0
+}
+
+unsafe extern "win64" fn _register_onexit_function(t: *mut OnexitTable, f: usize) -> i32 {
+    if t.is_null() {
+        return -1;
+    }
+    let t = &mut *t;
+    let len = if t.first.is_null() { 0 } else { t.last.offset_from(t.first) as usize };
+    let cap = if t.first.is_null() { 0 } else { t.end.offset_from(t.first) as usize };
+    if len == cap {
+        let new_cap = (cap * 2).max(8);
+        let p = libc::realloc(t.first.cast(), new_cap * 8) as *mut usize;
+        if p.is_null() {
+            return -1;
+        }
+        t.first = p;
+        t.end = p.add(new_cap);
+    }
+    *t.first.add(len) = f;
+    t.last = t.first.add(len + 1);
+    0
+}
+
+unsafe extern "win64" fn _execute_onexit_table(t: *mut OnexitTable) -> i32 {
+    if t.is_null() || (*t).first.is_null() {
+        return 0;
+    }
+    let t = &mut *t;
+    while t.last > t.first {
+        t.last = t.last.sub(1);
+        let f: GuestFn = std::mem::transmute(*t.last);
+        f();
+    }
+    0
+}
+
+extern "win64" fn exit(code: i32) -> ! {
+    process_exit(code)
+}
+extern "win64" fn _exit(code: i32) -> ! {
+    stdio::flush_all();
+    std::process::exit(code)
+}
+extern "win64" fn _cexit() {
+    run_atexit();
+    stdio::flush_all();
+}
+extern "win64" fn _c_exit() {
+    stdio::flush_all();
+}
+extern "win64" fn _amsg_exit(code: i32) -> ! {
+    eprintln!("hematite: guest runtime error R60{code:02}");
+    _exit(255)
+}
+extern "win64" fn abort() -> ! {
+    eprintln!("hematite: guest called abort()");
+    _exit(3)
+}
+extern "win64" fn terminate() -> ! {
+    eprintln!("hematite: guest called terminate()");
+    _exit(3)
+}
+extern "win64" fn __std_terminate() -> ! {
+    terminate()
+}
+extern "win64" fn _invalid_parameter_noinfo() {
+    eprintln!("hematite: guest CRT reported an invalid parameter");
+}
+extern "win64" fn _invalid_parameter_noinfo_noreturn() -> ! {
+    eprintln!("hematite: guest CRT reported an invalid parameter");
+    _exit(0xc000_0417u32 as i32)
+}
+
+/// The CRT's lock table (`_lock(n)`), backed by recursive critical sections.
+static CRT_LOCKS: [u8; 64] = [0; 64];
+extern "win64" fn _lock(n: i32) {
+    crate::handles::crit_enter(CRT_LOCKS.as_ptr() as usize + (n as usize & 63), false);
+}
+extern "win64" fn _unlock(n: i32) {
+    crate::handles::crit_leave(CRT_LOCKS.as_ptr() as usize + (n as usize & 63));
+}
+
+/// SEH personality routine. Structured exception handling isn't wired up
+/// yet, so tell the dispatcher to keep searching.
+extern "win64" fn __C_specific_handler(_rec: usize, _frame: usize, _ctx: usize, _disp: usize) -> i32 {
+    1 // ExceptionContinueSearch
+}
+extern "win64" fn _seh_filter_exe(_code: u32, _ptrs: usize) -> i32 {
+    0 // EXCEPTION_CONTINUE_SEARCH
+}
+
+extern "win64" fn signal(_sig: i32, _handler: usize) -> usize {
+    0 // SIG_DFL
+}
+
+extern "win64" fn _errno() -> *mut i32 {
+    ERRNO.with(|c| c.as_ptr())
+}
+
+/// Copy the host errno into the guest's after a libc call.
+fn sync_errno() {
+    set_errno(unsafe { *libc::__errno_location() });
+}
+
+// ------------------------------------------------------------------ locale
+
+extern "win64" fn ___lc_codepage_func() -> u32 {
+    0
+}
+extern "win64" fn ___mb_cur_max_func() -> i32 {
+    1
+}
+
+extern "win64" fn localeconv() -> *mut c_void {
+    struct Lconv(*mut c_void);
+    unsafe impl Send for Lconv {}
+    unsafe impl Sync for Lconv {}
+    static L: OnceLock<Lconv> = OnceLock::new();
+    L.get_or_init(|| {
+        // struct lconv: decimal_point, thousands_sep, grouping, ... (all pointers first).
+        let block = Box::leak(vec![0usize; 32].into_boxed_slice());
+        block[0] = c".".as_ptr() as usize;
+        block[1] = c"".as_ptr() as usize;
+        block[2] = c"".as_ptr() as usize;
+        for slot in block.iter_mut().take(10).skip(3) {
+            *slot = c"".as_ptr() as usize;
+        }
+        Lconv(block.as_mut_ptr().cast())
+    })
+    .0
+}
+
+extern "win64" fn setlocale(_cat: i32, _locale: *const c_char) -> *const c_char {
+    c"C".as_ptr()
+}
+extern "win64" fn _create_locale(_cat: i32, _locale: *const c_char) -> usize {
+    1
+}
+extern "win64" fn _free_locale(_l: usize) {}
+
+// ------------------------------------------------------------------ stdio
+
+extern "win64" fn __iob_func() -> usize {
+    stdio::iob_base()
+}
+extern "win64" fn __acrt_iob_func(i: u32) -> usize {
+    stdio::iob_base() + (i as usize).min(2) * stdio::FILE_SIZE
+}
+
+unsafe extern "win64" fn fopen(path: *const c_char, mode: *const c_char) -> usize {
+    stdio::open(&stdio::cstr(path), &stdio::cstr(mode))
+}
+unsafe extern "win64" fn _wfopen(path: *const u16, mode: *const u16) -> usize {
+    stdio::open(&stdio::wstr(path), &stdio::wstr(mode))
+}
+unsafe extern "win64" fn fopen_s(out: *mut usize, path: *const c_char, mode: *const c_char) -> i32 {
+    let f = fopen(path, mode);
+    if !out.is_null() {
+        *out = f;
+    }
+    if f == 0 {
+        ERRNO.with(|c| c.get())
+    } else {
+        0
+    }
+}
+extern "win64" fn fclose(fp: usize) -> i32 {
+    if stdio::close(fp) {
+        0
+    } else {
+        -1
+    }
+}
+extern "win64" fn fflush(fp: usize) -> i32 {
+    if fp == 0 {
+        stdio::flush_all();
+        return 0;
+    }
+    stdio::with_stream(fp, -1, |s| if s.flush() { 0 } else { -1 })
+}
+extern "win64" fn fputc(c: i32, fp: usize) -> i32 {
+    stdio::with_stream(fp, -1, |s| if s.write_all(&[c as u8]) { c & 0xff } else { -1 })
+}
+extern "win64" fn putc(c: i32, fp: usize) -> i32 {
+    fputc(c, fp)
+}
+extern "win64" fn _fputc_nolock(c: i32, fp: usize) -> i32 {
+    fputc(c, fp)
+}
+extern "win64" fn putchar(c: i32) -> i32 {
+    fputc(c, stdio::stdout_fp())
+}
+unsafe extern "win64" fn fputs(s: *const c_char, fp: usize) -> i32 {
+    let bytes = std::ffi::CStr::from_ptr(s).to_bytes();
+    stdio::with_stream(fp, -1, |st| if st.write_all(bytes) { 0 } else { -1 })
+}
+unsafe extern "win64" fn puts(s: *const c_char) -> i32 {
+    let mut bytes = std::ffi::CStr::from_ptr(s).to_bytes().to_vec();
+    bytes.push(b'\n');
+    stdio::with_stream(stdio::stdout_fp(), -1, |st| if st.write_all(&bytes) { 0 } else { -1 })
+}
+unsafe extern "win64" fn fwrite(p: *const c_void, size: usize, n: usize, fp: usize) -> usize {
+    let total = size.saturating_mul(n);
+    if total == 0 {
+        return 0;
+    }
+    let data = std::slice::from_raw_parts(p as *const u8, total);
+    stdio::with_stream(fp, 0, |s| if s.write_all(data) { n } else { 0 })
+}
+unsafe extern "win64" fn fread(p: *mut c_void, size: usize, n: usize, fp: usize) -> usize {
+    let total = size.saturating_mul(n);
+    if total == 0 {
+        return 0;
+    }
+    let buf = std::slice::from_raw_parts_mut(p as *mut u8, total);
+    stdio::with_stream(fp, 0, |s| s.read(buf) / size)
+}
+unsafe extern "win64" fn fgets(buf: *mut c_char, n: i32, fp: usize) -> *mut c_char {
+    if n <= 0 {
+        return std::ptr::null_mut();
+    }
+    stdio::with_stream(fp, std::ptr::null_mut(), |s| {
+        let mut i = 0usize;
+        while i + 1 < n as usize {
+            match s.getc() {
+                Some(c) => {
+                    *buf.add(i) = c as c_char;
+                    i += 1;
+                    if c == b'\n' {
+                        break;
+                    }
+                }
+                None => break,
+            }
+        }
+        if i == 0 {
+            return std::ptr::null_mut();
+        }
+        *buf.add(i) = 0;
+        buf
+    })
+}
+extern "win64" fn fgetc(fp: usize) -> i32 {
+    stdio::with_stream(fp, -1, |s| s.getc().map_or(-1, i32::from))
+}
+extern "win64" fn getc(fp: usize) -> i32 {
+    fgetc(fp)
+}
+extern "win64" fn ungetc(c: i32, fp: usize) -> i32 {
+    if c == -1 {
+        return -1;
+    }
+    stdio::with_stream(fp, -1, |s| {
+        s.unget(c as u8);
+        c & 0xff
+    })
+}
+extern "win64" fn feof(fp: usize) -> i32 {
+    stdio::with_stream(fp, 0, |s| i32::from(s.flags().0))
+}
+extern "win64" fn ferror(fp: usize) -> i32 {
+    stdio::with_stream(fp, 0, |s| i32::from(s.flags().1))
+}
+extern "win64" fn clearerr(fp: usize) {
+    stdio::with_stream(fp, (), |s| s.clear_flags())
+}
+extern "win64" fn fseek(fp: usize, off: i32, whence: i32) -> i32 {
+    _fseeki64(fp, off as i64, whence)
+}
+extern "win64" fn _fseeki64(fp: usize, off: i64, whence: i32) -> i32 {
+    stdio::with_stream(fp, -1, |s| if s.seek(off, whence) { 0 } else { -1 })
+}
+extern "win64" fn ftell(fp: usize) -> i32 {
+    _ftelli64(fp) as i32
+}
+extern "win64" fn _ftelli64(fp: usize) -> i64 {
+    stdio::with_stream(fp, -1, |s| s.tell())
+}
+extern "win64" fn rewind(fp: usize) {
+    stdio::with_stream(fp, (), |s| {
+        s.seek(0, 0);
+        s.clear_flags();
+    })
+}
+extern "win64" fn setvbuf(_fp: usize, _buf: *mut c_char, _mode: i32, _size: usize) -> i32 {
+    0
+}
+extern "win64" fn _fileno(fp: usize) -> i32 {
+    let base = stdio::iob_base();
+    if fp >= base && fp < base + 3 * stdio::FILE_SIZE {
+        ((fp - base) / stdio::FILE_SIZE) as i32
+    } else {
+        3
+    }
+}
+extern "win64" fn fileno(fp: usize) -> i32 {
+    _fileno(fp)
+}
+unsafe extern "win64" fn remove(path: *const c_char) -> i32 {
+    _unlink(path)
+}
+unsafe extern "win64" fn _unlink(path: *const c_char) -> i32 {
+    let p = CString::new(stdio::host_path(&stdio::cstr(path))).unwrap_or_default();
+    let r = libc::unlink(p.as_ptr());
+    sync_errno();
+    r
+}
+unsafe extern "win64" fn rename(a: *const c_char, b: *const c_char) -> i32 {
+    let a = CString::new(stdio::host_path(&stdio::cstr(a))).unwrap_or_default();
+    let b = CString::new(stdio::host_path(&stdio::cstr(b))).unwrap_or_default();
+    let r = libc::rename(a.as_ptr(), b.as_ptr());
+    sync_errno();
+    r
+}
+
+unsafe extern "win64" fn vfprintf(fp: usize, fmt: *const c_char, va: *const u64) -> i32 {
+    stdio::vfprintf(fp, fmt, &mut Args::new(va))
+}
+unsafe extern "win64" fn vprintf(fmt: *const c_char, va: *const u64) -> i32 {
+    stdio::vfprintf(stdio::stdout_fp(), fmt, &mut Args::new(va))
+}
+unsafe extern "win64" fn vsprintf(buf: *mut u8, fmt: *const c_char, va: *const u64) -> i32 {
+    stdio::vsnprintf(buf, usize::MAX, fmt, &mut Args::new(va), true)
+}
+unsafe extern "win64" fn vsnprintf(buf: *mut u8, n: usize, fmt: *const c_char, va: *const u64) -> i32 {
+    stdio::vsnprintf(buf, n, fmt, &mut Args::new(va), true)
+}
+unsafe extern "win64" fn _vsnprintf(buf: *mut u8, n: usize, fmt: *const c_char, va: *const u64) -> i32 {
+    stdio::vsnprintf(buf, n, fmt, &mut Args::new(va), false)
+}
+unsafe extern "win64" fn _vscprintf(fmt: *const c_char, va: *const u64) -> i32 {
+    format::format(fmt, &mut Args::new(va)).len() as i32
+}
+
+/// UCRT: `int __stdio_common_vfprintf(u64 options, FILE*, fmt, locale, va_list)`.
+unsafe extern "win64" fn __stdio_common_vfprintf(
+    _opts: u64,
+    fp: usize,
+    fmt: *const c_char,
+    _locale: usize,
+    va: *const u64,
+) -> i32 {
+    stdio::vfprintf(fp, fmt, &mut Args::new(va))
+}
+
+/// UCRT: `int __stdio_common_vsprintf(u64 options, buf, n, fmt, locale, va_list)`.
+unsafe extern "win64" fn __stdio_common_vsprintf(
+    opts: u64,
+    buf: *mut u8,
+    n: usize,
+    fmt: *const c_char,
+    _locale: usize,
+    va: *const u64,
+) -> i32 {
+    const STANDARD_SNPRINTF: u64 = 2;
+    stdio::vsnprintf(buf, n, fmt, &mut Args::new(va), opts & STANDARD_SNPRINTF != 0)
+}
+
+// Variadic entry points: each receives a pointer to its argument slots.
+unsafe extern "win64" fn printf_impl(a: *const u64) -> i32 {
+    let mut args = Args::new(a);
+    let fmt = args.next() as *const c_char;
+    stdio::vfprintf(stdio::stdout_fp(), fmt, &mut args)
+}
+unsafe extern "win64" fn fprintf_impl(a: *const u64) -> i32 {
+    let mut args = Args::new(a);
+    let fp = args.next() as usize;
+    let fmt = args.next() as *const c_char;
+    stdio::vfprintf(fp, fmt, &mut args)
+}
+unsafe extern "win64" fn sprintf_impl(a: *const u64) -> i32 {
+    let mut args = Args::new(a);
+    let buf = args.next() as *mut u8;
+    let fmt = args.next() as *const c_char;
+    stdio::vsnprintf(buf, usize::MAX, fmt, &mut args, true)
+}
+unsafe extern "win64" fn snprintf_impl(a: *const u64) -> i32 {
+    let mut args = Args::new(a);
+    let buf = args.next() as *mut u8;
+    let n = args.next() as usize;
+    let fmt = args.next() as *const c_char;
+    stdio::vsnprintf(buf, n, fmt, &mut args, true)
+}
+unsafe extern "win64" fn _snprintf_impl(a: *const u64) -> i32 {
+    let mut args = Args::new(a);
+    let buf = args.next() as *mut u8;
+    let n = args.next() as usize;
+    let fmt = args.next() as *const c_char;
+    stdio::vsnprintf(buf, n, fmt, &mut args, false)
+}
+
+variadic!(hematite_crt_printf => printf_impl);
+variadic!(hematite_crt_fprintf => fprintf_impl);
+variadic!(hematite_crt_sprintf => sprintf_impl);
+variadic!(hematite_crt_snprintf => snprintf_impl);
+variadic!(hematite_crt__snprintf => _snprintf_impl);
+use hematite_crt__snprintf as _snprintf_thunk;
+use hematite_crt_fprintf as fprintf_thunk;
+use hematite_crt_printf as printf_thunk;
+use hematite_crt_snprintf as snprintf_thunk;
+use hematite_crt_sprintf as sprintf_thunk;
+
+// ------------------------------------------------------------------ strings & memory
+
+macro_rules! forward {
+    ($(fn $name:ident($($arg:ident: $ty:ty),*) -> $ret:ty = $target:path;)*) => {
+        $(unsafe extern "win64" fn $name($($arg: $ty),*) -> $ret { $target($($arg),*) })*
+    };
+}
+
+forward! {
+    fn malloc(n: usize) -> *mut c_void = libc::malloc;
+    fn calloc(n: usize, s: usize) -> *mut c_void = libc::calloc;
+    fn realloc(p: *mut c_void, n: usize) -> *mut c_void = libc::realloc;
+    fn _msize(p: *mut c_void) -> usize = libc::malloc_usable_size;
+    fn memcpy(d: *mut c_void, s: *const c_void, n: usize) -> *mut c_void = libc::memcpy;
+    fn memmove(d: *mut c_void, s: *const c_void, n: usize) -> *mut c_void = libc::memmove;
+    fn memset(d: *mut c_void, c: i32, n: usize) -> *mut c_void = libc::memset;
+    fn memcmp(a: *const c_void, b: *const c_void, n: usize) -> i32 = libc::memcmp;
+    fn memchr(s: *const c_void, c: i32, n: usize) -> *mut c_void = libc::memchr;
+    fn strlen(s: *const c_char) -> usize = libc::strlen;
+    fn strnlen(s: *const c_char, n: usize) -> usize = libc::strnlen;
+    fn strcmp(a: *const c_char, b: *const c_char) -> i32 = libc::strcmp;
+    fn strncmp(a: *const c_char, b: *const c_char, n: usize) -> i32 = libc::strncmp;
+    fn _stricmp(a: *const c_char, b: *const c_char) -> i32 = libc::strcasecmp;
+    fn _strcmpi(a: *const c_char, b: *const c_char) -> i32 = libc::strcasecmp;
+    fn _strnicmp(a: *const c_char, b: *const c_char, n: usize) -> i32 = libc::strncasecmp;
+    fn strcpy(d: *mut c_char, s: *const c_char) -> *mut c_char = libc::strcpy;
+    fn strncpy(d: *mut c_char, s: *const c_char, n: usize) -> *mut c_char = libc::strncpy;
+    fn strcat(d: *mut c_char, s: *const c_char) -> *mut c_char = libc::strcat;
+    fn strncat(d: *mut c_char, s: *const c_char, n: usize) -> *mut c_char = libc::strncat;
+    fn strchr(s: *const c_char, c: i32) -> *mut c_char = libc::strchr;
+    fn strrchr(s: *const c_char, c: i32) -> *mut c_char = libc::strrchr;
+    fn strstr(h: *const c_char, n: *const c_char) -> *mut c_char = libc::strstr;
+    fn strspn(s: *const c_char, a: *const c_char) -> usize = libc::strspn;
+    fn strcspn(s: *const c_char, r: *const c_char) -> usize = libc::strcspn;
+    fn strpbrk(s: *const c_char, a: *const c_char) -> *mut c_char = libc::strpbrk;
+    fn strdup(s: *const c_char) -> *mut c_char = libc::strdup;
+    fn _strdup(s: *const c_char) -> *mut c_char = libc::strdup;
+    fn strtoll(s: *const c_char, e: *mut *mut c_char, b: i32) -> i64 = libc::strtoll;
+    fn strtoull(s: *const c_char, e: *mut *mut c_char, b: i32) -> u64 = libc::strtoull;
+    fn _strtoi64(s: *const c_char, e: *mut *mut c_char, b: i32) -> i64 = libc::strtoll;
+    fn _strtoui64(s: *const c_char, e: *mut *mut c_char, b: i32) -> u64 = libc::strtoull;
+    fn strtod(s: *const c_char, e: *mut *mut c_char) -> f64 = libc::strtod;
+    fn strtof(s: *const c_char, e: *mut *mut c_char) -> f32 = libc::strtof;
+}
+
+unsafe extern "win64" fn free(p: *mut c_void) {
+    libc::free(p)
+}
+unsafe extern "win64" fn _recalloc(p: *mut c_void, n: usize, size: usize) -> *mut c_void {
+    let total = n.saturating_mul(size);
+    let old = if p.is_null() { 0 } else { libc::malloc_usable_size(p) };
+    let q = libc::realloc(p, total);
+    if !q.is_null() && total > old {
+        libc::memset((q as *mut u8).add(old).cast(), 0, total - old);
+    }
+    q
+}
+unsafe extern "win64" fn _aligned_malloc(n: usize, align: usize) -> *mut c_void {
+    let mut out = std::ptr::null_mut();
+    if libc::posix_memalign(&mut out, align.max(8).next_power_of_two(), n) != 0 {
+        return std::ptr::null_mut();
+    }
+    out
+}
+unsafe extern "win64" fn _aligned_free(p: *mut c_void) {
+    libc::free(p)
+}
+
+// `long` is 32-bit on Windows, so these clamp the host's 64-bit results.
+unsafe extern "win64" fn strtol(s: *const c_char, e: *mut *mut c_char, b: i32) -> i32 {
+    libc::strtoll(s, e, b).clamp(i32::MIN as i64, i32::MAX as i64) as i32
+}
+unsafe extern "win64" fn strtoul(s: *const c_char, e: *mut *mut c_char, b: i32) -> u32 {
+    let v = libc::strtoll(s, e, b);
+    if v > u32::MAX as i64 {
+        u32::MAX
+    } else {
+        v as u32
+    }
+}
+unsafe extern "win64" fn atoi(s: *const c_char) -> i32 {
+    libc::strtol(s, std::ptr::null_mut(), 10) as i32
+}
+unsafe extern "win64" fn atol(s: *const c_char) -> i32 {
+    atoi(s)
+}
+unsafe extern "win64" fn atoll(s: *const c_char) -> i64 {
+    libc::strtoll(s, std::ptr::null_mut(), 10)
+}
+unsafe extern "win64" fn atof(s: *const c_char) -> f64 {
+    libc::strtod(s, std::ptr::null_mut())
+}
+
+unsafe extern "win64" fn wcslen(s: *const u16) -> usize {
+    let mut n = 0;
+    while *s.add(n) != 0 {
+        n += 1;
+    }
+    n
+}
+unsafe extern "win64" fn wcscmp(a: *const u16, b: *const u16) -> i32 {
+    let mut i = 0;
+    loop {
+        let (x, y) = (*a.add(i), *b.add(i));
+        if x != y || x == 0 {
+            return x as i32 - y as i32;
+        }
+        i += 1;
+    }
+}
+unsafe extern "win64" fn wcscpy(d: *mut u16, s: *const u16) -> *mut u16 {
+    let n = wcslen(s);
+    std::ptr::copy(s, d, n + 1);
+    d
+}
+unsafe extern "win64" fn wcschr(s: *const u16, c: u16) -> *const u16 {
+    let mut p = s;
+    loop {
+        if *p == c {
+            return p;
+        }
+        if *p == 0 {
+            return std::ptr::null();
+        }
+        p = p.add(1);
+    }
+}
+
+macro_rules! ctype {
+    ($($name:ident => $test:expr;)*) => {
+        $(extern "win64" fn $name(c: i32) -> i32 {
+            let f: fn(u8) -> bool = $test;
+            i32::from((0..=255).contains(&c) && f(c as u8))
+        })*
+    };
+}
+ctype! {
+    isalpha => |c| c.is_ascii_alphabetic();
+    isdigit => |c| c.is_ascii_digit();
+    isspace => |c| c.is_ascii_whitespace() || c == 0x0b;
+    isalnum => |c| c.is_ascii_alphanumeric();
+    isupper => |c| c.is_ascii_uppercase();
+    islower => |c| c.is_ascii_lowercase();
+    isxdigit => |c| c.is_ascii_hexdigit();
+    isprint => |c| (0x20..0x7f).contains(&c);
+    ispunct => |c| c.is_ascii_punctuation();
+}
+extern "win64" fn tolower(c: i32) -> i32 {
+    if (b'A' as i32..=b'Z' as i32).contains(&c) {
+        c + 32
+    } else {
+        c
+    }
+}
+extern "win64" fn toupper(c: i32) -> i32 {
+    if (b'a' as i32..=b'z' as i32).contains(&c) {
+        c - 32
+    } else {
+        c
+    }
+}
+
+extern "win64" fn strerror(e: i32) -> *const c_char {
+    static CACHE: Mutex<Option<HashMap<i32, CString>>> = Mutex::new(None);
+    let mut g = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let m = g.get_or_insert_with(HashMap::new);
+    m.entry(e)
+        .or_insert_with(|| {
+            let msg = std::io::Error::from_raw_os_error(e).to_string();
+            let msg = msg.split(" (os error").next().unwrap_or(&msg).to_string();
+            CString::new(msg).unwrap_or_default()
+        })
+        .as_ptr()
+}
+
+/// The guest gets a Windows-like, nearly empty environment.
+extern "win64" fn getenv(_name: *const c_char) -> *const c_char {
+    std::ptr::null()
+}
+
+unsafe extern "win64" fn qsort(base: *mut u8, n: usize, size: usize, cmp: usize) {
+    if n < 2 || size == 0 {
+        return;
+    }
+    let cmp: extern "win64" fn(*const u8, *const u8) -> i32 = std::mem::transmute(cmp);
+    let mut items: Vec<Vec<u8>> = (0..n).map(|i| std::slice::from_raw_parts(base.add(i * size), size).to_vec()).collect();
+    items.sort_by(|a, b| cmp(a.as_ptr(), b.as_ptr()).cmp(&0));
+    for (i, item) in items.iter().enumerate() {
+        std::ptr::copy_nonoverlapping(item.as_ptr(), base.add(i * size), size);
+    }
+}
+
+// ------------------------------------------------------------------ math & time
+
+macro_rules! math1 { ($($name:ident: $t:ty => $f:expr;)*) => { $(extern "win64" fn $name(x: $t) -> $t { let f: fn($t) -> $t = $f; f(x) })* }; }
+macro_rules! math2 { ($($name:ident: $t:ty => $f:expr;)*) => { $(extern "win64" fn $name(x: $t, y: $t) -> $t { let f: fn($t, $t) -> $t = $f; f(x, y) })* }; }
+math1! {
+    sqrt: f64 => f64::sqrt; sin: f64 => f64::sin; cos: f64 => f64::cos; tan: f64 => f64::tan;
+    asin: f64 => f64::asin; acos: f64 => f64::acos; atan: f64 => f64::atan; exp: f64 => f64::exp;
+    log: f64 => f64::ln; log10: f64 => f64::log10; log2: f64 => f64::log2; floor: f64 => f64::floor;
+    ceil: f64 => f64::ceil; fabs: f64 => f64::abs; round: f64 => f64::round; trunc: f64 => f64::trunc;
+    sqrtf: f32 => f32::sqrt; sinf: f32 => f32::sin; cosf: f32 => f32::cos; tanf: f32 => f32::tan;
+    expf: f32 => f32::exp; logf: f32 => f32::ln; floorf: f32 => f32::floor; ceilf: f32 => f32::ceil;
+    fabsf: f32 => f32::abs; roundf: f32 => f32::round;
+}
+math2! {
+    atan2: f64 => f64::atan2; pow: f64 => f64::powf; fmod: f64 => |a, b| a % b;
+    atan2f: f32 => f32::atan2; powf: f32 => f32::powf; fmodf: f32 => |a, b| a % b;
+}
+extern "win64" fn ldexp(x: f64, e: i32) -> f64 {
+    x * 2f64.powi(e)
+}
+
+unsafe extern "win64" fn time(t: *mut i64) -> i64 {
+    libc::time(t)
+}
+unsafe extern "win64" fn _time64(t: *mut i64) -> i64 {
+    libc::time(t)
+}
+unsafe extern "win64" fn _time32(t: *mut i32) -> i32 {
+    let v = libc::time(std::ptr::null_mut()) as i32;
+    if !t.is_null() {
+        *t = v;
+    }
+    v
+}
+/// MSVC's CLOCKS_PER_SEC is 1000.
+extern "win64" fn clock() -> i32 {
+    (unsafe { libc::clock() } / 1000) as i32
+}

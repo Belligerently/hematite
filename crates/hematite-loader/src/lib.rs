@@ -14,7 +14,7 @@ use std::fmt;
 
 use hematite_pe::{ImportName, PeFile, RelocKind};
 
-pub use thread::run;
+pub use thread::{image_base, run, spawn_guest_thread};
 
 const PAGE: usize = 0x1000;
 
