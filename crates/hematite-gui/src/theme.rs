@@ -80,7 +80,11 @@ fn palette_id() -> egui::Id {
 /// The palette for the current frame (stored in egui memory by [`apply`]).
 pub fn palette(ctx: &egui::Context) -> Palette {
     ctx.data(|d| d.get_temp::<Palette>(palette_id()))
-        .unwrap_or(if ctx.global_style().visuals.dark_mode { DARK } else { LIGHT })
+        .unwrap_or(if ctx.global_style().visuals.dark_mode {
+            DARK
+        } else {
+            LIGHT
+        })
 }
 
 fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
@@ -94,10 +98,22 @@ pub fn build(dark: bool, accent_rgb: [u8; 3]) -> Palette {
     let base = Color32::from_rgb(accent_rgb[0], accent_rgb[1], accent_rgb[2]);
     // Light backgrounds need a slightly deeper accent for contrast.
     p.accent = if dark { base } else { mix(base, Color32::BLACK, 0.12) };
-    p.accent_hover = if dark { mix(base, Color32::WHITE, 0.14) } else { mix(base, Color32::BLACK, 0.02) };
-    p.accent_soft = if dark { mix(p.sidebar, base, 0.24) } else { mix(Color32::WHITE, base, 0.16) };
+    p.accent_hover = if dark {
+        mix(base, Color32::WHITE, 0.14)
+    } else {
+        mix(base, Color32::BLACK, 0.02)
+    };
+    p.accent_soft = if dark {
+        mix(p.sidebar, base, 0.24)
+    } else {
+        mix(Color32::WHITE, base, 0.16)
+    };
     let luminance = 0.2126 * p.accent.r() as f32 + 0.7152 * p.accent.g() as f32 + 0.0722 * p.accent.b() as f32;
-    p.on_accent = if luminance > 160.0 { Color32::from_rgb(0x14, 0x14, 0x16) } else { Color32::WHITE };
+    p.on_accent = if luminance > 160.0 {
+        Color32::from_rgb(0x14, 0x14, 0x16)
+    } else {
+        Color32::WHITE
+    };
     p
 }
 
@@ -115,22 +131,40 @@ pub fn display(size: f32) -> FontId {
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     let add = |fonts: &mut egui::FontDefinitions, name: &str, bytes: &'static [u8]| {
-        fonts.font_data.insert(name.to_owned(), Arc::new(FontData::from_static(bytes)));
+        fonts
+            .font_data
+            .insert(name.to_owned(), Arc::new(FontData::from_static(bytes)));
     };
     add(&mut fonts, "inter", include_bytes!("../assets/fonts/Inter-Regular.ttf"));
-    add(&mut fonts, "inter-semibold", include_bytes!("../assets/fonts/Inter-SemiBold.ttf"));
-    add(&mut fonts, "inter-display", include_bytes!("../assets/fonts/InterDisplay-Bold.ttf"));
+    add(
+        &mut fonts,
+        "inter-semibold",
+        include_bytes!("../assets/fonts/Inter-SemiBold.ttf"),
+    );
+    add(
+        &mut fonts,
+        "inter-display",
+        include_bytes!("../assets/fonts/InterDisplay-Bold.ttf"),
+    );
 
     // Keep egui's bundled fonts as fallbacks (emoji, symbols).
-    let fallbacks = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    let fallbacks = fonts
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
     let with = |first: &str| {
         let mut v = vec![first.to_owned()];
         v.extend(fallbacks.iter().cloned());
         v
     };
     fonts.families.insert(FontFamily::Proportional, with("inter"));
-    fonts.families.insert(FontFamily::Name(SEMIBOLD.into()), with("inter-semibold"));
-    fonts.families.insert(FontFamily::Name(DISPLAY.into()), with("inter-display"));
+    fonts
+        .families
+        .insert(FontFamily::Name(SEMIBOLD.into()), with("inter-semibold"));
+    fonts
+        .families
+        .insert(FontFamily::Name(DISPLAY.into()), with("inter-display"));
     ctx.set_fonts(fonts);
 }
 
@@ -167,11 +201,25 @@ pub fn apply(ctx: &egui::Context, p: &Palette, animations: bool) {
         v.window_stroke = Stroke::new(1.0, p.border);
         v.window_corner_radius = CornerRadius::same(12);
         v.menu_corner_radius = CornerRadius::same(10);
-        v.window_shadow = Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(90) };
-        v.popup_shadow = Shadow { offset: [0, 6], blur: 16, spread: 0, color: Color32::from_black_alpha(70) };
+        v.window_shadow = Shadow {
+            offset: [0, 8],
+            blur: 24,
+            spread: 0,
+            color: Color32::from_black_alpha(90),
+        };
+        v.popup_shadow = Shadow {
+            offset: [0, 6],
+            blur: 16,
+            spread: 0,
+            color: Color32::from_black_alpha(70),
+        };
         v.extreme_bg_color = p.raised;
         v.text_edit_bg_color = Some(p.raised);
-        v.faint_bg_color = if p.dark { Color32::from_white_alpha(6) } else { Color32::from_black_alpha(8) };
+        v.faint_bg_color = if p.dark {
+            Color32::from_white_alpha(6)
+        } else {
+            Color32::from_black_alpha(8)
+        };
         v.hyperlink_color = p.accent_hover;
         v.warn_fg_color = p.warning;
         v.error_fg_color = p.error;
@@ -193,7 +241,11 @@ pub fn apply(ctx: &egui::Context, p: &Palette, animations: bool) {
         w.inactive.fg_stroke = Stroke::new(1.0, p.text);
         w.inactive.corner_radius = radius;
 
-        let hover = if p.dark { Color32::from_rgb(0x2f, 0x31, 0x3a) } else { Color32::from_rgb(0xe2, 0xdf, 0xdb) };
+        let hover = if p.dark {
+            Color32::from_rgb(0x2f, 0x31, 0x3a)
+        } else {
+            Color32::from_rgb(0xe2, 0xdf, 0xdb)
+        };
         w.hovered.bg_fill = hover;
         w.hovered.weak_bg_fill = hover;
         w.hovered.bg_stroke = Stroke::new(1.0, p.border);

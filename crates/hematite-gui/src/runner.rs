@@ -104,12 +104,25 @@ impl Session {
             .spawn()
             .map_err(|e| format!("starting guest process: {e}"))?;
 
-        log.lock().unwrap().push(Stream::Info, format!("starting {title} ({})", title_path.display()));
+        log.lock()
+            .unwrap()
+            .push(Stream::Info, format!("starting {title} ({})", title_path.display()));
         let repaint = Arc::new(repaint);
-        pump(child.stdout.take().unwrap(), Stream::Stdout, log.clone(), repaint.clone());
+        pump(
+            child.stdout.take().unwrap(),
+            Stream::Stdout,
+            log.clone(),
+            repaint.clone(),
+        );
         pump(child.stderr.take().unwrap(), Stream::Stderr, log.clone(), repaint);
 
-        Ok(Session { title: title.to_string(), started: Instant::now(), ended: None, state: State::Running, child })
+        Ok(Session {
+            title: title.to_string(),
+            started: Instant::now(),
+            ended: None,
+            state: State::Running,
+            child,
+        })
     }
 
     /// Check whether the child has exited. Returns true on the transition.
@@ -120,7 +133,10 @@ impl Session {
         match self.child.try_wait() {
             Ok(Some(status)) => {
                 use std::os::unix::process::ExitStatusExt;
-                self.state = State::Exited { code: status.code(), signal: status.signal() };
+                self.state = State::Exited {
+                    code: status.code(),
+                    signal: status.signal(),
+                };
                 self.ended = Some(Instant::now());
                 true
             }

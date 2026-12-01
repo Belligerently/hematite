@@ -42,8 +42,20 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
         };
     }
     table!(
-        CreateFileA, CreateFileW, CreateFile2, ReadFile, WriteFile, GetFileSize, GetFileSizeEx, SetFilePointer,
-        SetFilePointerEx, FlushFileBuffers, GetFileType, DeleteFileA, DeleteFileW, GetFileAttributesA,
+        CreateFileA,
+        CreateFileW,
+        CreateFile2,
+        ReadFile,
+        WriteFile,
+        GetFileSize,
+        GetFileSizeEx,
+        SetFilePointer,
+        SetFilePointerEx,
+        FlushFileBuffers,
+        GetFileType,
+        DeleteFileA,
+        DeleteFileW,
+        GetFileAttributesA,
         GetFileAttributesW,
     )
 }
@@ -59,7 +71,8 @@ fn io_error(e: &std::io::Error) -> u32 {
 
 fn create(path: &str, access: u32, disposition: u32) -> Handle {
     let mut o = OpenOptions::new();
-    o.read(access & GENERIC_READ != 0 || access == 0).write(access & GENERIC_WRITE != 0);
+    o.read(access & GENERIC_READ != 0 || access == 0)
+        .write(access & GENERIC_WRITE != 0);
     match disposition {
         CREATE_NEW => {
             o.write(true).create_new(true);
@@ -88,10 +101,26 @@ fn create(path: &str, access: u32, disposition: u32) -> Handle {
     }
 }
 
-unsafe extern "win64" fn CreateFileA(p: *const i8, access: u32, _share: u32, _sa: usize, disp: u32, _f: u32, _t: usize) -> Handle {
+unsafe extern "win64" fn CreateFileA(
+    p: *const i8,
+    access: u32,
+    _share: u32,
+    _sa: usize,
+    disp: u32,
+    _f: u32,
+    _t: usize,
+) -> Handle {
     create(&cstr(p), access, disp)
 }
-unsafe extern "win64" fn CreateFileW(p: *const u16, access: u32, _share: u32, _sa: usize, disp: u32, _f: u32, _t: usize) -> Handle {
+unsafe extern "win64" fn CreateFileW(
+    p: *const u16,
+    access: u32,
+    _share: u32,
+    _sa: usize,
+    disp: u32,
+    _f: u32,
+    _t: usize,
+) -> Handle {
     create(&wstr(p), access, disp)
 }
 unsafe extern "win64" fn CreateFile2(p: *const u16, access: u32, _share: u32, disp: u32, _params: usize) -> Handle {
@@ -204,7 +233,11 @@ fn seek(h: Handle, dist: i64, method: u32) -> Option<u64> {
 }
 
 unsafe extern "win64" fn SetFilePointer(h: Handle, low: i32, high: *mut i32, method: u32) -> u32 {
-    let dist = if high.is_null() { low as i64 } else { ((*high as i64) << 32) | (low as u32 as i64) };
+    let dist = if high.is_null() {
+        low as i64
+    } else {
+        ((*high as i64) << 32) | (low as u32 as i64)
+    };
     match seek(h, dist, method) {
         Some(p) => {
             if !high.is_null() {

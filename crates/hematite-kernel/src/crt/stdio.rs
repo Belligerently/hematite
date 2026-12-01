@@ -42,7 +42,14 @@ pub struct Stream {
 
 impl Stream {
     fn new(backing: Backing) -> Stream {
-        Stream { backing, eof: false, error: false, unget: Vec::new(), rbuf: Vec::new(), rpos: 0 }
+        Stream {
+            backing,
+            eof: false,
+            error: false,
+            unget: Vec::new(),
+            rbuf: Vec::new(),
+            rpos: 0,
+        }
     }
 
     pub fn write_all(&mut self, data: &[u8]) -> bool {
@@ -160,7 +167,10 @@ impl Stream {
 
     /// (eof, error)
     pub fn flags(&self) -> (bool, bool) {
-        (self.eof && self.rpos >= self.rbuf.len() && self.unget.is_empty(), self.error)
+        (
+            self.eof && self.rpos >= self.rbuf.len() && self.unget.is_empty(),
+            self.error,
+        )
     }
 
     pub fn clear_flags(&mut self) {
@@ -194,7 +204,10 @@ pub fn stream(fp: usize) -> Option<Arc<Mutex<Stream>>> {
     let map = g.get_or_insert_with(|| {
         let mut m = HashMap::new();
         for fd in 0..3 {
-            m.insert(iob_base() + fd * FILE_SIZE, Arc::new(Mutex::new(Stream::new(Backing::Std(fd as i32)))));
+            m.insert(
+                iob_base() + fd * FILE_SIZE,
+                Arc::new(Mutex::new(Stream::new(Backing::Std(fd as i32)))),
+            );
         }
         m
     });
@@ -244,7 +257,10 @@ pub fn open(path: &str, mode: &str) -> usize {
         Ok(f) => {
             let block = Box::leak(vec![0u8; FILE_SIZE].into_boxed_slice()).as_mut_ptr() as usize;
             stream(0); // make sure the registry exists
-            registry().as_mut().unwrap().insert(block, Arc::new(Mutex::new(Stream::new(Backing::File(f)))));
+            registry()
+                .as_mut()
+                .unwrap()
+                .insert(block, Arc::new(Mutex::new(Stream::new(Backing::File(f)))));
             block
         }
         Err(e) => {
@@ -266,7 +282,10 @@ pub fn close(fp: usize) -> bool {
 }
 
 pub fn flush_all() {
-    let streams: Vec<_> = registry().as_ref().map(|m| m.values().cloned().collect()).unwrap_or_default();
+    let streams: Vec<_> = registry()
+        .as_ref()
+        .map(|m| m.values().cloned().collect())
+        .unwrap_or_default();
     for s in streams {
         s.lock().unwrap_or_else(|e| e.into_inner()).flush();
     }
@@ -301,7 +320,11 @@ pub unsafe fn vfprintf(fp: usize, fmt: *const c_char, args: &mut Args) -> i32 {
 pub unsafe fn vsnprintf(buf: *mut u8, size: usize, fmt: *const c_char, args: &mut Args, standard: bool) -> i32 {
     let bytes = format::format(fmt, args);
     if buf.is_null() || size == 0 {
-        return if standard || buf.is_null() { bytes.len() as i32 } else { -1 };
+        return if standard || buf.is_null() {
+            bytes.len() as i32
+        } else {
+            -1
+        };
     }
     if bytes.len() < size {
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf, bytes.len());

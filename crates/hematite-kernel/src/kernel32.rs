@@ -17,6 +17,8 @@ use crate::handles::{self, Handle, INVALID_HANDLE_VALUE};
 use crate::sys;
 use crate::ExportAddr;
 
+/// Win32 `BOOL` (keeps the Windows name on purpose).
+#[allow(clippy::upper_case_acronyms)]
 pub(crate) type BOOL = i32;
 pub(crate) const TRUE: BOOL = 1;
 pub(crate) const FALSE: BOOL = 0;
@@ -167,7 +169,10 @@ extern "win64" fn SleepEx(ms: u32, _alertable: BOOL) -> u32 {
     if ms == 0 {
         unsafe { sys::sched_yield() };
     } else if ms != u32::MAX {
-        let ts = sys::timespec { tv_sec: (ms / 1000) as i64, tv_nsec: (ms % 1000) as i64 * 1_000_000 };
+        let ts = sys::timespec {
+            tv_sec: (ms / 1000) as i64,
+            tv_nsec: (ms % 1000) as i64 * 1_000_000,
+        };
         unsafe { sys::nanosleep(&ts, std::ptr::null_mut()) };
     } else {
         loop {
@@ -216,7 +221,11 @@ extern "win64" fn GetProcessHeap() -> Handle {
 
 extern "win64" fn HeapAlloc(_heap: Handle, flags: u32, size: usize) -> *mut c_void {
     let p = unsafe {
-        if flags & HEAP_ZERO_MEMORY != 0 { sys::calloc(1, size.max(1)) } else { sys::malloc(size.max(1)) }
+        if flags & HEAP_ZERO_MEMORY != 0 {
+            sys::calloc(1, size.max(1))
+        } else {
+            sys::malloc(size.max(1))
+        }
     };
     if p.is_null() {
         set_error(ERROR_NOT_ENOUGH_MEMORY);
@@ -225,7 +234,11 @@ extern "win64" fn HeapAlloc(_heap: Handle, flags: u32, size: usize) -> *mut c_vo
 }
 
 extern "win64" fn HeapReAlloc(_heap: Handle, flags: u32, p: *mut c_void, size: usize) -> *mut c_void {
-    let old = if p.is_null() { 0 } else { unsafe { sys::malloc_usable_size(p) } };
+    let old = if p.is_null() {
+        0
+    } else {
+        unsafe { sys::malloc_usable_size(p) }
+    };
     let n = unsafe { sys::realloc(p, size.max(1)) };
     if n.is_null() {
         set_error(ERROR_NOT_ENOUGH_MEMORY);
@@ -277,7 +290,11 @@ extern "win64" fn VirtualAlloc(addr: *mut c_void, size: usize, kind: u32, protec
         return std::ptr::null_mut();
     }
     let size = page_round(size);
-    let prot = if kind & MEM_COMMIT != 0 { page_prot(protect) } else { sys::PROT_NONE };
+    let prot = if kind & MEM_COMMIT != 0 {
+        page_prot(protect)
+    } else {
+        sys::PROT_NONE
+    };
 
     // Committing pages inside an existing reservation.
     if !addr.is_null() && kind & MEM_RESERVE == 0 {
@@ -298,13 +315,21 @@ extern "win64" fn VirtualAlloc(addr: *mut c_void, size: usize, kind: u32, protec
         set_error(ERROR_NOT_ENOUGH_MEMORY);
         return std::ptr::null_mut();
     }
-    RESERVATIONS.lock().unwrap().get_or_insert_with(HashMap::new).insert(p as usize, size);
+    RESERVATIONS
+        .lock()
+        .unwrap()
+        .get_or_insert_with(HashMap::new)
+        .insert(p as usize, size);
     p
 }
 
 extern "win64" fn VirtualFree(addr: *mut c_void, size: usize, kind: u32) -> BOOL {
     if kind & MEM_RELEASE != 0 {
-        let len = RESERVATIONS.lock().unwrap().as_mut().and_then(|m| m.remove(&(addr as usize)));
+        let len = RESERVATIONS
+            .lock()
+            .unwrap()
+            .as_mut()
+            .and_then(|m| m.remove(&(addr as usize)));
         let Some(len) = len else {
             set_error(ERROR_INVALID_PARAMETER);
             return FALSE;

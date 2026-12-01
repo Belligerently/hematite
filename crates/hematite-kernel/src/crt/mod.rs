@@ -80,35 +80,203 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
     }
     table!(
         // startup / process
-        __set_app_type, _set_app_type, __setusermatherr, __getmainargs, __wgetmainargs, _initterm, _initterm_e,
-        _amsg_exit, _cexit, _c_exit, exit, _exit, abort, atexit, _onexit, _crt_atexit, _lock, _unlock,
-        __C_specific_handler, signal, _errno, __p___argc, __p___argv, __p___wargv, _configure_narrow_argv,
-        _configure_wide_argv, _initialize_narrow_environment, _initialize_wide_environment,
-        _get_initial_narrow_environment, _register_onexit_function, _initialize_onexit_table,
-        _execute_onexit_table, _seh_filter_exe, __p__commode, __p__fmode, _set_fmode, _configthreadlocale,
-        _set_new_mode, _register_thread_local_exe_atexit_callback, terminate, _invalid_parameter_noinfo,
-        _invalid_parameter_noinfo_noreturn, __iob_func, __acrt_iob_func, _crt_at_quick_exit, _cexit,
+        __set_app_type,
+        _set_app_type,
+        __setusermatherr,
+        __getmainargs,
+        __wgetmainargs,
+        _initterm,
+        _initterm_e,
+        _amsg_exit,
+        _cexit,
+        _c_exit,
+        exit,
+        _exit,
+        abort,
+        atexit,
+        _onexit,
+        _crt_atexit,
+        _lock,
+        _unlock,
+        __C_specific_handler,
+        signal,
+        _errno,
+        __p___argc,
+        __p___argv,
+        __p___wargv,
+        _configure_narrow_argv,
+        _configure_wide_argv,
+        _initialize_narrow_environment,
+        _initialize_wide_environment,
+        _get_initial_narrow_environment,
+        _register_onexit_function,
+        _initialize_onexit_table,
+        _execute_onexit_table,
+        _seh_filter_exe,
+        __p__commode,
+        __p__fmode,
+        _set_fmode,
+        _configthreadlocale,
+        _set_new_mode,
+        _register_thread_local_exe_atexit_callback,
+        terminate,
+        _invalid_parameter_noinfo,
+        _invalid_parameter_noinfo_noreturn,
+        __iob_func,
+        __acrt_iob_func,
+        _crt_at_quick_exit,
+        _cexit,
         __std_terminate,
         // locale
-        ___lc_codepage_func, ___mb_cur_max_func, localeconv, setlocale, _create_locale, _free_locale,
+        ___lc_codepage_func,
+        ___mb_cur_max_func,
+        localeconv,
+        setlocale,
+        _create_locale,
+        _free_locale,
         // stdio
-        fopen, _wfopen, fopen_s, fclose, fflush, fputc, putc, _fputc_nolock, putchar, fputs, puts, fwrite, fread,
-        fgets, fgetc, getc, ungetc, feof, ferror, clearerr, fseek, _fseeki64, ftell, _ftelli64, rewind, setvbuf,
-        remove, _unlink, rename, vfprintf, vprintf, vsprintf, vsnprintf, _vsnprintf, _vscprintf,
-        __stdio_common_vfprintf, __stdio_common_vsprintf, _fileno, fileno,
+        fopen,
+        _wfopen,
+        fopen_s,
+        fclose,
+        fflush,
+        fputc,
+        putc,
+        _fputc_nolock,
+        putchar,
+        fputs,
+        puts,
+        fwrite,
+        fread,
+        fgets,
+        fgetc,
+        getc,
+        ungetc,
+        feof,
+        ferror,
+        clearerr,
+        fseek,
+        _fseeki64,
+        ftell,
+        _ftelli64,
+        rewind,
+        setvbuf,
+        remove,
+        _unlink,
+        rename,
+        vfprintf,
+        vprintf,
+        vsprintf,
+        vsnprintf,
+        _vsnprintf,
+        _vscprintf,
+        __stdio_common_vfprintf,
+        __stdio_common_vsprintf,
+        _fileno,
+        fileno,
         // strings
-        memcpy, memmove, memset, memcmp, memchr, strlen, strnlen, strcmp, strncmp, strcpy, strncpy, strcat,
-        strncat, strchr, strrchr, strstr, strspn, strcspn, strpbrk, strdup, _strdup, _stricmp, _strnicmp,
-        _strcmpi, wcslen, wcscmp, wcscpy, wcschr, tolower, toupper, isalpha, isdigit, isspace, isalnum, isupper,
-        islower, isxdigit, isprint, ispunct, atoi, atol, atoll, strtol, strtoul, strtoll, strtoull, _strtoi64,
-        _strtoui64, strtod, strtof, atof, strerror, getenv, qsort,
+        memcpy,
+        memmove,
+        memset,
+        memcmp,
+        memchr,
+        strlen,
+        strnlen,
+        strcmp,
+        strncmp,
+        strcpy,
+        strncpy,
+        strcat,
+        strncat,
+        strchr,
+        strrchr,
+        strstr,
+        strspn,
+        strcspn,
+        strpbrk,
+        strdup,
+        _strdup,
+        _stricmp,
+        _strnicmp,
+        _strcmpi,
+        wcslen,
+        wcscmp,
+        wcscpy,
+        wcschr,
+        tolower,
+        toupper,
+        isalpha,
+        isdigit,
+        isspace,
+        isalnum,
+        isupper,
+        islower,
+        isxdigit,
+        isprint,
+        ispunct,
+        atoi,
+        atol,
+        atoll,
+        strtol,
+        strtoul,
+        strtoll,
+        strtoull,
+        _strtoi64,
+        _strtoui64,
+        strtod,
+        strtof,
+        atof,
+        strerror,
+        getenv,
+        qsort,
         // memory
-        malloc, calloc, realloc, free, _msize, _aligned_malloc, _aligned_free, _recalloc,
+        malloc,
+        calloc,
+        realloc,
+        free,
+        _msize,
+        _aligned_malloc,
+        _aligned_free,
+        _recalloc,
         // math
-        sqrt, sin, cos, tan, asin, acos, atan, atan2, pow, exp, log, log10, log2, floor, ceil, fabs, fmod, ldexp,
-        round, trunc, sqrtf, sinf, cosf, tanf, atan2f, powf, expf, logf, floorf, ceilf, fabsf, fmodf, roundf,
+        sqrt,
+        sin,
+        cos,
+        tan,
+        asin,
+        acos,
+        atan,
+        atan2,
+        pow,
+        exp,
+        log,
+        log10,
+        log2,
+        floor,
+        ceil,
+        fabs,
+        fmod,
+        ldexp,
+        round,
+        trunc,
+        sqrtf,
+        sinf,
+        cosf,
+        tanf,
+        atan2f,
+        powf,
+        expf,
+        logf,
+        floorf,
+        ceilf,
+        fabsf,
+        fmodf,
+        roundf,
         // time
-        time, _time64, _time32, clock,
+        time,
+        _time64,
+        _time32,
+        clock,
     );
     // Data exports: the IAT gets the variable's address.
     match name {
@@ -369,8 +537,16 @@ unsafe extern "win64" fn _register_onexit_function(t: *mut OnexitTable, f: usize
         return -1;
     }
     let t = &mut *t;
-    let len = if t.first.is_null() { 0 } else { t.last.offset_from(t.first) as usize };
-    let cap = if t.first.is_null() { 0 } else { t.end.offset_from(t.first) as usize };
+    let len = if t.first.is_null() {
+        0
+    } else {
+        t.last.offset_from(t.first) as usize
+    };
+    let cap = if t.first.is_null() {
+        0
+    } else {
+        t.end.offset_from(t.first) as usize
+    };
     if len == cap {
         let new_cap = (cap * 2).max(8);
         let p = libc::realloc(t.first.cast(), new_cap * 8) as *mut usize;
@@ -723,33 +899,33 @@ unsafe extern "win64" fn __stdio_common_vsprintf(
 // Variadic entry points: each receives a pointer to its argument slots.
 unsafe extern "win64" fn printf_impl(a: *const u64) -> i32 {
     let mut args = Args::new(a);
-    let fmt = args.next() as *const c_char;
+    let fmt = args.next_slot() as *const c_char;
     stdio::vfprintf(stdio::stdout_fp(), fmt, &mut args)
 }
 unsafe extern "win64" fn fprintf_impl(a: *const u64) -> i32 {
     let mut args = Args::new(a);
-    let fp = args.next() as usize;
-    let fmt = args.next() as *const c_char;
+    let fp = args.next_slot() as usize;
+    let fmt = args.next_slot() as *const c_char;
     stdio::vfprintf(fp, fmt, &mut args)
 }
 unsafe extern "win64" fn sprintf_impl(a: *const u64) -> i32 {
     let mut args = Args::new(a);
-    let buf = args.next() as *mut u8;
-    let fmt = args.next() as *const c_char;
+    let buf = args.next_slot() as *mut u8;
+    let fmt = args.next_slot() as *const c_char;
     stdio::vsnprintf(buf, usize::MAX, fmt, &mut args, true)
 }
 unsafe extern "win64" fn snprintf_impl(a: *const u64) -> i32 {
     let mut args = Args::new(a);
-    let buf = args.next() as *mut u8;
-    let n = args.next() as usize;
-    let fmt = args.next() as *const c_char;
+    let buf = args.next_slot() as *mut u8;
+    let n = args.next_slot() as usize;
+    let fmt = args.next_slot() as *const c_char;
     stdio::vsnprintf(buf, n, fmt, &mut args, true)
 }
 unsafe extern "win64" fn _snprintf_impl(a: *const u64) -> i32 {
     let mut args = Args::new(a);
-    let buf = args.next() as *mut u8;
-    let n = args.next() as usize;
-    let fmt = args.next() as *const c_char;
+    let buf = args.next_slot() as *mut u8;
+    let n = args.next_slot() as usize;
+    let fmt = args.next_slot() as *const c_char;
     stdio::vsnprintf(buf, n, fmt, &mut args, false)
 }
 
@@ -949,7 +1125,9 @@ unsafe extern "win64" fn qsort(base: *mut u8, n: usize, size: usize, cmp: usize)
         return;
     }
     let cmp: extern "win64" fn(*const u8, *const u8) -> i32 = std::mem::transmute(cmp);
-    let mut items: Vec<Vec<u8>> = (0..n).map(|i| std::slice::from_raw_parts(base.add(i * size), size).to_vec()).collect();
+    let mut items: Vec<Vec<u8>> = (0..n)
+        .map(|i| std::slice::from_raw_parts(base.add(i * size), size).to_vec())
+        .collect();
     items.sort_by(|a, b| cmp(a.as_ptr(), b.as_ptr()).cmp(&0));
     for (i, item) in items.iter().enumerate() {
         std::ptr::copy_nonoverlapping(item.as_ptr(), base.add(i * size), size);

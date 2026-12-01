@@ -61,11 +61,17 @@ impl Inspection {
 
         let headers = vec![
             ("Kind", if pe.is_dll() { "DLL" } else { "Executable" }.to_string()),
-            ("Subsystem", format!("{} ({})", o.subsystem, hematite_pe::subsystem_name(o.subsystem))),
+            (
+                "Subsystem",
+                format!("{} ({})", o.subsystem, hematite_pe::subsystem_name(o.subsystem)),
+            ),
             ("Image base", format!("{:#x}", o.image_base)),
             ("Image size", format!("{:#x}", o.size_of_image)),
             ("Entry point", format!("{:#x} (RVA)", o.entry_point)),
-            ("Stack", format!("reserve {:#x}, commit {:#x}", o.stack_reserve, o.stack_commit)),
+            (
+                "Stack",
+                format!("reserve {:#x}, commit {:#x}", o.stack_reserve, o.stack_commit),
+            ),
             ("Relocations", relocs.to_string()),
             ("TLS", if tls { "yes" } else { "no" }.to_string()),
         ];
@@ -100,6 +106,10 @@ impl Inspection {
             })
             .collect();
 
-        Ok(Inspection { headers, sections, dlls })
+        Ok(Inspection {
+            headers,
+            sections,
+            dlls,
+        })
     }
 }

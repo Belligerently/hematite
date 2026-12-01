@@ -42,7 +42,10 @@ pub fn cache_dir(package: &Path) -> PathBuf {
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let stem = package.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let stem = package
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
     base.join(format!("{stem}-{len:x}-{mtime:x}"))
 }
 
@@ -118,7 +121,9 @@ impl Archive {
         if f.is_dir() {
             return Ok(());
         }
-        let Some(rel) = f.name().ok().and_then(|n| safe_relative(&n)) else { return Ok(()) };
+        let Some(rel) = f.name().ok().and_then(|n| safe_relative(&n)) else {
+            return Ok(());
+        };
         let out = dest.join(rel);
         if std::fs::metadata(&out).is_ok_and(|m| m.len() == f.size()) {
             return Ok(());

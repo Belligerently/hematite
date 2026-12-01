@@ -55,11 +55,18 @@ fn inspect(path: &Path) -> Res<u8> {
 
     println!("{}", exe.display());
     println!("  kind        {}", if pe.is_dll() { "DLL" } else { "executable" });
-    println!("  subsystem   {} ({})", o.subsystem, hematite_pe::subsystem_name(o.subsystem));
+    println!(
+        "  subsystem   {} ({})",
+        o.subsystem,
+        hematite_pe::subsystem_name(o.subsystem)
+    );
     println!("  image base  {:#x}", o.image_base);
     println!("  image size  {:#x}", o.size_of_image);
     println!("  entry       {:#x} (rva)", o.entry_point);
-    println!("  stack       reserve {:#x}, commit {:#x}", o.stack_reserve, o.stack_commit);
+    println!(
+        "  stack       reserve {:#x}, commit {:#x}",
+        o.stack_reserve, o.stack_commit
+    );
     println!("  relocs      {}", pe.relocations()?.len());
     println!("  tls         {}", if pe.tls()?.is_some() { "yes" } else { "no" });
 
@@ -67,7 +74,11 @@ fn inspect(path: &Path) -> Res<u8> {
     for s in &pe.sections {
         println!(
             "  {:<8} rva {:#010x}  vsize {:#010x}  raw {:#010x}  {}",
-            s.name, s.virtual_address, s.virtual_size, s.raw_size, s.perms_string()
+            s.name,
+            s.virtual_address,
+            s.virtual_size,
+            s.raw_size,
+            s.perms_string()
         );
     }
 
@@ -75,7 +86,11 @@ fn inspect(path: &Path) -> Res<u8> {
     let (mut total, mut have) = (0usize, 0usize);
     println!("\nimports:");
     for dll in &imports {
-        let done = dll.symbols.iter().filter(|s| resolve(&dll.dll, &s.name).is_some()).count();
+        let done = dll
+            .symbols
+            .iter()
+            .filter(|s| resolve(&dll.dll, &s.name).is_some())
+            .count();
         total += dll.symbols.len();
         have += done;
         println!(

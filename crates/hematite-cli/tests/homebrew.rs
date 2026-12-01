@@ -22,7 +22,14 @@ fn build_titles() -> Option<PathBuf> {
 
 fn build_titles_uncached() -> Option<PathBuf> {
     let dir = homebrew_dir();
-    let make = |d: &PathBuf| Command::new("make").arg("-C").arg(d).arg("all").output().is_ok_and(|o| o.status.success());
+    let make = |d: &PathBuf| {
+        Command::new("make")
+            .arg("-C")
+            .arg(d)
+            .arg("all")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    };
     let ok = make(&dir) && make(&crt_dir());
     if !ok {
         eprintln!("skipping: could not build homebrew titles (is mingw-w64 installed?)");
@@ -39,9 +46,18 @@ fn hematite() -> Command {
 fn hello_runs_at_preferred_and_relocated_base() {
     let Some(build) = build_titles() else { return };
     for force in ["0", "1"] {
-        let out = hematite().arg("run").arg(&build).env("HEMATITE_FORCE_RELOCATE", force).output().unwrap();
+        let out = hematite()
+            .arg("run")
+            .arg(&build)
+            .env("HEMATITE_FORCE_RELOCATE", force)
+            .output()
+            .unwrap();
         let stdout = String::from_utf8_lossy(&out.stdout);
-        assert!(out.status.success(), "force={force}\n{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "force={force}\n{stdout}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         assert!(stdout.contains("all checks passed"), "force={force}\n{stdout}");
     }
 }
@@ -51,12 +67,26 @@ fn runs_from_appx_package() {
     let Some(build) = build_titles() else { return };
     let appx = build.parent().unwrap().join("build-appx/HelloHomebrew.appx");
     let cache = build.parent().unwrap().join("build-appx/cache");
-    let out = hematite().arg("run").arg(&appx).env("XDG_CACHE_HOME", &cache).output().unwrap();
+    let out = hematite()
+        .arg("run")
+        .arg(&appx)
+        .env("XDG_CACHE_HOME", &cache)
+        .output()
+        .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert!(stdout.contains("all checks passed"), "{stdout}");
 
-    let out = hematite().arg("inspect").arg(&appx).env("XDG_CACHE_HOME", &cache).output().unwrap();
+    let out = hematite()
+        .arg("inspect")
+        .arg(&appx)
+        .env("XDG_CACHE_HOME", &cache)
+        .output()
+        .unwrap();
     assert!(String::from_utf8_lossy(&out.stdout).contains("kernelx.dll"));
 }
 
@@ -73,9 +103,18 @@ fn c_runtime_stand_ins_pass() {
     let Some(_) = build_titles() else { return };
     let build = crt_dir().join("build");
     for exe in ["crt.exe", "crt-msvcrt.exe"] {
-        let out = hematite().arg("run").arg(build.join(exe)).current_dir(&build).output().unwrap();
+        let out = hematite()
+            .arg("run")
+            .arg(build.join(exe))
+            .current_dir(&build)
+            .output()
+            .unwrap();
         let stdout = String::from_utf8_lossy(&out.stdout);
-        assert!(out.status.success(), "{exe}\n{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "{exe}\n{stdout}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         assert!(stdout.contains("all checks passed"), "{exe}\n{stdout}");
         assert!(!stdout.contains("FAIL"), "{exe}\n{stdout}");
     }

@@ -33,15 +33,52 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
         };
     }
     table!(
-        CloseHandle, DuplicateHandle, CreateEventA, CreateEventW, CreateEventExA, CreateEventExW, SetEvent,
-        ResetEvent, CreateMutexA, CreateMutexW, CreateMutexExW, ReleaseMutex, CreateSemaphoreA, CreateSemaphoreW,
-        CreateSemaphoreExW, ReleaseSemaphore, WaitForSingleObject, WaitForSingleObjectEx, WaitForMultipleObjects,
-        WaitForMultipleObjectsEx, CreateThread, ResumeThread, GetExitCodeThread, GetThreadId,
-        InitializeCriticalSection, InitializeCriticalSectionAndSpinCount, InitializeCriticalSectionEx,
-        EnterCriticalSection, TryEnterCriticalSection, LeaveCriticalSection, DeleteCriticalSection, TlsAlloc,
-        TlsFree, TlsGetValue, TlsSetValue, FlsAlloc, FlsFree, FlsGetValue, FlsSetValue, InitializeSRWLock,
-        AcquireSRWLockExclusive, ReleaseSRWLockExclusive, AcquireSRWLockShared, ReleaseSRWLockShared,
-        TryAcquireSRWLockExclusive, InitOnceExecuteOnce,
+        CloseHandle,
+        DuplicateHandle,
+        CreateEventA,
+        CreateEventW,
+        CreateEventExA,
+        CreateEventExW,
+        SetEvent,
+        ResetEvent,
+        CreateMutexA,
+        CreateMutexW,
+        CreateMutexExW,
+        ReleaseMutex,
+        CreateSemaphoreA,
+        CreateSemaphoreW,
+        CreateSemaphoreExW,
+        ReleaseSemaphore,
+        WaitForSingleObject,
+        WaitForSingleObjectEx,
+        WaitForMultipleObjects,
+        WaitForMultipleObjectsEx,
+        CreateThread,
+        ResumeThread,
+        GetExitCodeThread,
+        GetThreadId,
+        InitializeCriticalSection,
+        InitializeCriticalSectionAndSpinCount,
+        InitializeCriticalSectionEx,
+        EnterCriticalSection,
+        TryEnterCriticalSection,
+        LeaveCriticalSection,
+        DeleteCriticalSection,
+        TlsAlloc,
+        TlsFree,
+        TlsGetValue,
+        TlsSetValue,
+        FlsAlloc,
+        FlsFree,
+        FlsGetValue,
+        FlsSetValue,
+        InitializeSRWLock,
+        AcquireSRWLockExclusive,
+        ReleaseSRWLockExclusive,
+        AcquireSRWLockShared,
+        ReleaseSRWLockShared,
+        TryAcquireSRWLockExclusive,
+        InitOnceExecuteOnce,
     )
 }
 
@@ -68,7 +105,11 @@ unsafe extern "win64" fn DuplicateHandle(
     _inherit: BOOL,
     _options: u32,
 ) -> BOOL {
-    let dup = if handles::std_fd_of(src).is_some() { Some(src) } else { handles::duplicate(src) };
+    let dup = if handles::std_fd_of(src).is_some() {
+        Some(src)
+    } else {
+        handles::duplicate(src)
+    };
     match dup {
         Some(h) => {
             if !out.is_null() {
@@ -111,7 +152,10 @@ unsafe extern "win64" fn WaitForMultipleObjectsEx(n: u32, hs: *const Handle, all
 // ------------------------------------------------------------------ events, mutexes, semaphores
 
 fn new_event(manual: bool, initial: bool) -> Handle {
-    handles::insert(Object::Event { manual_reset: manual, signaled: initial })
+    handles::insert(Object::Event {
+        manual_reset: manual,
+        signaled: initial,
+    })
 }
 extern "win64" fn CreateEventA(_sa: usize, manual: BOOL, initial: BOOL, _name: usize) -> Handle {
     new_event(manual != 0, initial != 0)
@@ -120,7 +164,10 @@ extern "win64" fn CreateEventW(_sa: usize, manual: BOOL, initial: BOOL, _name: u
     new_event(manual != 0, initial != 0)
 }
 extern "win64" fn CreateEventExA(_sa: usize, _name: usize, flags: u32, _access: u32) -> Handle {
-    new_event(flags & CREATE_EVENT_MANUAL_RESET != 0, flags & CREATE_EVENT_INITIAL_SET != 0)
+    new_event(
+        flags & CREATE_EVENT_MANUAL_RESET != 0,
+        flags & CREATE_EVENT_INITIAL_SET != 0,
+    )
 }
 extern "win64" fn CreateEventExW(_sa: usize, _name: usize, flags: u32, _access: u32) -> Handle {
     CreateEventExA(_sa, _name, flags, _access)
@@ -236,7 +283,11 @@ unsafe extern "win64" fn CreateThread(
     tid_out: *mut u32,
 ) -> Handle {
     let suspended = flags & CREATE_SUSPENDED != 0;
-    let h = handles::insert(Object::Thread { done: false, exit_code: STILL_ACTIVE, suspended });
+    let h = handles::insert(Object::Thread {
+        done: false,
+        exit_code: STILL_ACTIVE,
+        suspended,
+    });
     let (tx, rx) = mpsc::channel();
     let before = Box::new(move || {
         let _ = tx.send(handles::current_tid());

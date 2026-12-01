@@ -122,7 +122,7 @@ fn unescape(s: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TitleKind {
     /// Unpacked package directory with a manifest.
-    Package(Manifest),
+    Package(Box<Manifest>),
     /// A bare executable.
     LooseExe,
 }
@@ -145,7 +145,7 @@ pub fn open(path: &Path) -> Result<Title, String> {
             name: m.title().to_string(),
             path: path.to_path_buf(),
             executable: exe,
-            kind: TitleKind::Package(m),
+            kind: TitleKind::Package(Box::new(m)),
         });
     }
     if path.is_dir() {
@@ -154,11 +154,14 @@ pub fn open(path: &Path) -> Result<Title, String> {
             name: m.title().to_string(),
             path: path.to_path_buf(),
             executable: path.join(&m.executable),
-            kind: TitleKind::Package(m),
+            kind: TitleKind::Package(Box::new(m)),
         })
     } else {
         Ok(Title {
-            name: path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+            name: path
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default(),
             path: path.to_path_buf(),
             executable: path.to_path_buf(),
             kind: TitleKind::LooseExe,
@@ -170,8 +173,13 @@ pub fn open(path: &Path) -> Result<Title, String> {
 /// Handles MRT resource qualifiers (`Logo.png` may exist only as
 /// `Logo.scale-200.png` or `Logo.targetsize-48.png`), preferring the largest.
 pub fn icon(title: &Title) -> Option<Vec<u8>> {
-    let TitleKind::Package(m) = &title.kind else { return None };
-    let wanted: Vec<&str> = [m.tile_logo.as_deref(), m.logo.as_deref()].into_iter().flatten().collect();
+    let TitleKind::Package(m) = &title.kind else {
+        return None;
+    };
+    let wanted: Vec<&str> = [m.tile_logo.as_deref(), m.logo.as_deref()]
+        .into_iter()
+        .flatten()
+        .collect();
     if title.path.is_dir() {
         let names = list_dir_recursive(&title.path, 4);
         for rel in wanted {
@@ -213,7 +221,12 @@ pub(crate) fn best_resource(rel: &str, names: &[String]) -> Option<String> {
     }
     let (dir, file) = rel.rsplit_once('/').map_or(("", rel.as_str()), |(d, f)| (d, f));
     let (stem, ext) = file.rsplit_once('.')?;
-    let prefix = if dir.is_empty() { format!("{stem}.") } else { format!("{dir}/{stem}.") }.to_lowercase();
+    let prefix = if dir.is_empty() {
+        format!("{stem}.")
+    } else {
+        format!("{dir}/{stem}.")
+    }
+    .to_lowercase();
     let suffix = format!(".{ext}").to_lowercase();
     names
         .iter()
@@ -313,12 +326,22 @@ mod tests {
 
     #[test]
     fn picks_largest_qualified_resource() {
-        let names: Vec<String> = ["Assets/Logo.scale-100.png", "Assets/Logo.scale-200.png", "Assets/Other.png"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        assert_eq!(best_resource("Assets\\Logo.png", &names).as_deref(), Some("Assets/Logo.scale-200.png"));
-        assert_eq!(best_resource("Assets/other.png", &names).as_deref(), Some("Assets/Other.png"));
+        let names: Vec<String> = [
+            "Assets/Logo.scale-100.png",
+            "Assets/Logo.scale-200.png",
+            "Assets/Other.png",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(
+            best_resource("Assets\\Logo.png", &names).as_deref(),
+            Some("Assets/Logo.scale-200.png")
+        );
+        assert_eq!(
+            best_resource("Assets/other.png", &names).as_deref(),
+            Some("Assets/Other.png")
+        );
         assert_eq!(best_resource("Assets/Missing.png", &names), None);
     }
 

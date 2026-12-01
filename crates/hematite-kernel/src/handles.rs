@@ -31,7 +31,7 @@ pub fn std_handle(which: u32) -> Option<Handle> {
 
 /// The host file descriptor behind a standard-stream handle.
 pub fn std_fd_of(h: Handle) -> Option<i32> {
-    if (FD_HANDLE_BASE..FD_HANDLE_BASE + 12).contains(&h) && (h - FD_HANDLE_BASE) % 4 == 0 {
+    if (FD_HANDLE_BASE..FD_HANDLE_BASE + 12).contains(&h) && (h - FD_HANDLE_BASE).is_multiple_of(4) {
         Some(((h - FD_HANDLE_BASE) / 4) as i32)
     } else {
         None
@@ -39,10 +39,23 @@ pub fn std_fd_of(h: Handle) -> Option<i32> {
 }
 
 pub enum Object {
-    Event { manual_reset: bool, signaled: bool },
-    Thread { done: bool, exit_code: u32, suspended: bool },
-    Mutex { owner: u32, count: u32 },
-    Semaphore { count: i32, max: i32 },
+    Event {
+        manual_reset: bool,
+        signaled: bool,
+    },
+    Thread {
+        done: bool,
+        exit_code: u32,
+        suspended: bool,
+    },
+    Mutex {
+        owner: u32,
+        count: u32,
+    },
+    Semaphore {
+        count: i32,
+        max: i32,
+    },
     File(Arc<crate::files::OpenFile>),
 }
 
@@ -60,7 +73,10 @@ impl Object {
     /// Side effects of a successful wait (auto-reset, ownership, counts).
     fn consume(&mut self, tid: u32) {
         match self {
-            Object::Event { manual_reset: false, signaled } => *signaled = false,
+            Object::Event {
+                manual_reset: false,
+                signaled,
+            } => *signaled = false,
             Object::Mutex { owner, count } => {
                 *owner = tid;
                 *count += 1;
@@ -91,7 +107,10 @@ pub fn lock() -> MutexGuard<'static, Option<Table>> {
 fn table(g: &mut Option<Table>) -> &mut Table {
     // Handle values are multiples of 4 like on Windows, starting well away
     // from the std-stream range.
-    g.get_or_insert_with(|| Table { next: 0x10000, objects: HashMap::new() })
+    g.get_or_insert_with(|| Table {
+        next: 0x10000,
+        objects: HashMap::new(),
+    })
 }
 
 pub fn insert(obj: Object) -> Handle {
@@ -205,14 +224,24 @@ fn crit(addr: usize) -> Arc<CritSec> {
     let mut g = CRIT.lock().unwrap_or_else(|e| e.into_inner());
     g.get_or_insert_with(HashMap::new)
         .entry(addr)
-        .or_insert_with(|| Arc::new(CritSec { state: Mutex::new((0, 0)), cv: Condvar::new() }))
+        .or_insert_with(|| {
+            Arc::new(CritSec {
+                state: Mutex::new((0, 0)),
+                cv: Condvar::new(),
+            })
+        })
         .clone()
 }
 
 pub fn crit_init(addr: usize) {
     let mut g = CRIT.lock().unwrap_or_else(|e| e.into_inner());
-    g.get_or_insert_with(HashMap::new)
-        .insert(addr, Arc::new(CritSec { state: Mutex::new((0, 0)), cv: Condvar::new() }));
+    g.get_or_insert_with(HashMap::new).insert(
+        addr,
+        Arc::new(CritSec {
+            state: Mutex::new((0, 0)),
+            cv: Condvar::new(),
+        }),
+    );
 }
 
 pub fn crit_delete(addr: usize) {

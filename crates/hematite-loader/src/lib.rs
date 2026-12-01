@@ -7,8 +7,8 @@
 //! a thread whose GS segment points at a Windows-style TEB.
 
 mod sys;
-mod thunks;
 mod thread;
+mod thunks;
 
 use std::fmt;
 
@@ -91,11 +91,16 @@ pub fn load(pe: &PeFile, resolve: Resolver) -> Result<Image, LoadError> {
     // Prefer the linked base; fall back to anywhere if the image is relocatable.
     // HEMATITE_FORCE_RELOCATE=1 skips the preferred base to exercise relocation.
     let force = std::env::var_os("HEMATITE_FORCE_RELOCATE").is_some_and(|v| v == "1");
-    let preferred = if force { None } else { sys::map_anon(opt.image_base as usize, size, true) };
+    let preferred = if force {
+        None
+    } else {
+        sys::map_anon(opt.image_base as usize, size, true)
+    };
     let base = match preferred {
         Some(p) => p,
-        None if relocatable(pe, relocs.len()) => sys::map_anon(0, size, false)
-            .ok_or_else(|| LoadError::Map(format!("could not reserve {size:#x} bytes")))?,
+        None if relocatable(pe, relocs.len()) => {
+            sys::map_anon(0, size, false).ok_or_else(|| LoadError::Map(format!("could not reserve {size:#x} bytes")))?
+        }
         None => {
             return Err(LoadError::Map(format!(
                 "preferred base {:#x} is taken and the image has no relocations",
@@ -113,7 +118,7 @@ pub fn load(pe: &PeFile, resolve: Resolver) -> Result<Image, LoadError> {
     for s in &pe.sections {
         let va = s.virtual_address as usize;
         let mapped = s.mapped_size() as usize;
-        if va.checked_add(mapped).map_or(true, |end| end > size) {
+        if va.checked_add(mapped).is_none_or(|end| end > size) {
             return Err(LoadError::Layout(format!("section {} lies outside the image", s.name)));
         }
         let mut n = s.raw_size as usize;
@@ -144,9 +149,7 @@ pub fn load(pe: &PeFile, resolve: Resolver) -> Result<Image, LoadError> {
                     let v = u32::from_le_bytes(slot.try_into().unwrap()).wrapping_add(delta as u32);
                     slot.copy_from_slice(&v.to_le_bytes());
                 }
-                RelocKind::Other(k) => {
-                    return Err(LoadError::Layout(format!("unsupported relocation type {k}")))
-                }
+                RelocKind::Other(k) => return Err(LoadError::Layout(format!("unsupported relocation type {k}"))),
             }
         }
     }
@@ -226,8 +229,7 @@ pub fn load(pe: &PeFile, resolve: Resolver) -> Result<Image, LoadError> {
 fn relocatable(pe: &PeFile, nrelocs: usize) -> bool {
     const RELOCS_STRIPPED: u16 = 0x0001;
     const DYNAMIC_BASE: u16 = 0x0040;
-    nrelocs > 0
-        || (pe.optional.dll_characteristics & DYNAMIC_BASE != 0 && pe.characteristics & RELOCS_STRIPPED == 0)
+    nrelocs > 0 || (pe.optional.dll_characteristics & DYNAMIC_BASE != 0 && pe.characteristics & RELOCS_STRIPPED == 0)
 }
 
 fn reloc_oob(rva: u32) -> LoadError {

@@ -32,12 +32,18 @@ fn path() -> PathBuf {
 }
 
 pub fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 impl History {
     pub fn load() -> History {
-        std::fs::read_to_string(path()).ok().and_then(|t| toml::from_str(&t).ok()).unwrap_or_default()
+        std::fs::read_to_string(path())
+            .ok()
+            .and_then(|t| toml::from_str(&t).ok())
+            .unwrap_or_default()
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -102,7 +108,10 @@ mod tests {
         h.record(Path::new("/g/a.appx"), 100, 30, Some(0), vec![]);
         h.record(Path::new("/g/a.appx"), 200, 15, Some(70), vec!["x.dll!F".into()]);
         let e = h.get(Path::new("/g/a.appx")).unwrap();
-        assert_eq!((e.runs, e.play_seconds, e.last_played, e.last_exit), (2, 45, Some(200), Some(70)));
+        assert_eq!(
+            (e.runs, e.play_seconds, e.last_played, e.last_exit),
+            (2, 45, Some(200), Some(70))
+        );
         let text = toml::to_string_pretty(&h).unwrap();
         let back: History = toml::from_str(&text).unwrap();
         assert_eq!(back.get(Path::new("/g/a.appx")), Some(e));

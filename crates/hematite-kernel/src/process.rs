@@ -27,14 +27,44 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
         };
     }
     table!(
-        GetModuleHandleA, GetModuleHandleW, GetModuleHandleExW, GetProcAddress, LoadLibraryA, LoadLibraryW,
-        LoadLibraryExA, LoadLibraryExW, LoadPackagedLibrary, FreeLibrary, GetModuleFileNameA, GetModuleFileNameW,
-        VirtualQuery, VirtualProtect, MultiByteToWideChar, WideCharToMultiByte, GetCPInfo, GetACP, GetOEMCP,
-        IsValidCodePage, GetCommandLineA, GetCommandLineW, GetStartupInfoA, GetStartupInfoW, GetSystemInfo,
-        GetNativeSystemInfo, IsDebuggerPresent, SetUnhandledExceptionFilter, UnhandledExceptionFilter,
-        GetSystemTimeAsFileTime, GetSystemTimePreciseAsFileTime, GetEnvironmentVariableA,
-        GetEnvironmentVariableW, SetEnvironmentVariableA, SetEnvironmentVariableW, OutputDebugStringW,
-        IsProcessorFeaturePresent, GetVersion,
+        GetModuleHandleA,
+        GetModuleHandleW,
+        GetModuleHandleExW,
+        GetProcAddress,
+        LoadLibraryA,
+        LoadLibraryW,
+        LoadLibraryExA,
+        LoadLibraryExW,
+        LoadPackagedLibrary,
+        FreeLibrary,
+        GetModuleFileNameA,
+        GetModuleFileNameW,
+        VirtualQuery,
+        VirtualProtect,
+        MultiByteToWideChar,
+        WideCharToMultiByte,
+        GetCPInfo,
+        GetACP,
+        GetOEMCP,
+        IsValidCodePage,
+        GetCommandLineA,
+        GetCommandLineW,
+        GetStartupInfoA,
+        GetStartupInfoW,
+        GetSystemInfo,
+        GetNativeSystemInfo,
+        IsDebuggerPresent,
+        SetUnhandledExceptionFilter,
+        UnhandledExceptionFilter,
+        GetSystemTimeAsFileTime,
+        GetSystemTimePreciseAsFileTime,
+        GetEnvironmentVariableA,
+        GetEnvironmentVariableW,
+        SetEnvironmentVariableA,
+        SetEnvironmentVariableW,
+        OutputDebugStringW,
+        IsProcessorFeaturePresent,
+        GetVersion,
     )
 }
 
@@ -64,7 +94,7 @@ fn module_handle(dll: &str) -> Option<usize> {
 }
 
 fn module_name(h: usize) -> Option<String> {
-    if h < FAKE_MODULE_BASE || (h - FAKE_MODULE_BASE) % 0x10000 != 0 {
+    if h < FAKE_MODULE_BASE || !(h - FAKE_MODULE_BASE).is_multiple_of(0x10000) {
         return None;
     }
     MODULES.lock().ok()?.get((h - FAKE_MODULE_BASE) / 0x10000).cloned()
@@ -130,7 +160,10 @@ unsafe extern "win64" fn GetProcAddress(h: usize, name: *const c_char) -> usize 
 }
 
 fn exe_path() -> String {
-    crate::crt::args().first().cloned().unwrap_or_else(|| "title.exe".into())
+    crate::crt::args()
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "title.exe".into())
 }
 
 unsafe extern "win64" fn GetModuleFileNameA(_h: usize, buf: *mut u8, size: u32) -> u32 {
@@ -207,7 +240,11 @@ fn find_region(addr: usize) -> Option<(usize, usize, u32)> {
         let (a, b) = range.split_once('-')?;
         let (a, b) = (usize::from_str_radix(a, 16).ok()?, usize::from_str_radix(b, 16).ok()?);
         if addr >= a && addr < b {
-            return Some((a, b - a, win_protect(perms[0] == b'r', perms[1] == b'w', perms[2] == b'x')));
+            return Some((
+                a,
+                b - a,
+                win_protect(perms[0] == b'r', perms[1] == b'w', perms[2] == b'x'),
+            ));
         }
     }
     None
@@ -444,7 +481,9 @@ extern "win64" fn GetVersion() -> u32 {
 
 unsafe extern "win64" fn GetSystemTimeAsFileTime(out: *mut u64) {
     // 100ns intervals since 1601-01-01.
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
     *out = 116_444_736_000_000_000 + now.as_nanos() as u64 / 100;
 }
 unsafe extern "win64" fn GetSystemTimePreciseAsFileTime(out: *mut u64) {

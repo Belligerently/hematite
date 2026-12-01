@@ -18,7 +18,7 @@ impl Args {
         Args { ptr }
     }
 
-    pub fn next(&mut self) -> u64 {
+    pub fn next_slot(&mut self) -> u64 {
         unsafe {
             let v = self.ptr.read_unaligned();
             self.ptr = self.ptr.add(1);
@@ -27,7 +27,7 @@ impl Args {
     }
 
     pub fn next_f64(&mut self) -> f64 {
-        f64::from_bits(self.next())
+        f64::from_bits(self.next_slot())
     }
 
     pub fn as_ptr(&self) -> *const u64 {
@@ -92,7 +92,7 @@ pub unsafe fn format(fmt: *const c_char, args: &mut Args) -> Vec<u8> {
             p = p.add(1);
         }
         if *p == b'*' {
-            let w = args.next() as i32;
+            let w = args.next_slot() as i32;
             if w < 0 {
                 spec.left = true;
             }
@@ -109,7 +109,7 @@ pub unsafe fn format(fmt: *const c_char, args: &mut Args) -> Vec<u8> {
         if *p == b'.' {
             p = p.add(1);
             if *p == b'*' {
-                let v = args.next() as i32;
+                let v = args.next_slot() as i32;
                 spec.precision = (v >= 0).then_some(v as usize);
                 p = p.add(1);
             } else {
@@ -156,7 +156,7 @@ pub unsafe fn format(fmt: *const c_char, args: &mut Args) -> Vec<u8> {
         match conv {
             b'%' => out.push(b'%'),
             b'd' | b'i' => {
-                let raw = args.next();
+                let raw = args.next_slot();
                 let v: i64 = match len {
                     Len::Hh => raw as i8 as i64,
                     Len::H => raw as i16 as i64,
@@ -177,7 +177,7 @@ pub unsafe fn format(fmt: *const c_char, args: &mut Args) -> Vec<u8> {
                 emit_int(&mut out, &spec, sign, b"", digits);
             }
             b'u' | b'x' | b'X' | b'o' => {
-                let raw = args.next();
+                let raw = args.next_slot();
                 let v: u64 = match len {
                     Len::Hh => raw as u8 as u64,
                     Len::H => raw as u16 as u64,
@@ -193,13 +193,13 @@ pub unsafe fn format(fmt: *const c_char, args: &mut Args) -> Vec<u8> {
                 emit_int(&mut out, &spec, b"", prefix, digits.into_bytes());
             }
             b'p' => {
-                let v = args.next();
+                let v = args.next_slot();
                 // MSVC prints pointers as 16 uppercase hex digits.
                 let s = format!("{v:016X}").into_bytes();
                 pad(&mut out, &spec, s, false);
             }
             b'c' => {
-                let v = args.next();
+                let v = args.next_slot();
                 let bytes = if len == Len::L {
                     char::from_u32(v as u16 as u32).unwrap_or('?').to_string().into_bytes()
                 } else {
@@ -208,12 +208,12 @@ pub unsafe fn format(fmt: *const c_char, args: &mut Args) -> Vec<u8> {
                 pad(&mut out, &spec, bytes, false);
             }
             b'C' => {
-                let v = args.next();
+                let v = args.next_slot();
                 let s = char::from_u32(v as u16 as u32).unwrap_or('?').to_string().into_bytes();
                 pad(&mut out, &spec, s, false);
             }
             b's' | b'S' => {
-                let ptr = args.next() as usize;
+                let ptr = args.next_slot() as usize;
                 // %s is narrow unless `l`/`w`; %S is the opposite (MSVC).
                 let wide = (conv == b's') == (len == Len::L);
                 let mut s = if ptr == 0 {
@@ -235,7 +235,7 @@ pub unsafe fn format(fmt: *const c_char, args: &mut Args) -> Vec<u8> {
                 pad(&mut out, &spec, s, numeric);
             }
             b'n' => {
-                let ptr = args.next() as *mut i32;
+                let ptr = args.next_slot() as *mut i32;
                 if !ptr.is_null() {
                     ptr.write_unaligned(out.len() as i32);
                 }
@@ -391,7 +391,11 @@ fn strip_trailing_zeros(s: &str) -> String {
         Some(i) => (&s[..i], &s[i..]),
         None => (s, ""),
     };
-    let mant = if mant.contains('.') { mant.trim_end_matches('0').trim_end_matches('.') } else { mant };
+    let mant = if mant.contains('.') {
+        mant.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        mant
+    };
     format!("{mant}{exp}")
 }
 
@@ -409,7 +413,11 @@ fn hex_float(a: f64, precision: Option<usize>) -> String {
         None => hex = hex.trim_end_matches('0').to_string(),
     }
     let dot = if hex.is_empty() { "" } else { "." };
-    format!("0x{lead}{dot}{hex}p{}{}", if e < 0 { '-' } else { '+' }, e.unsigned_abs())
+    format!(
+        "0x{lead}{dot}{hex}p{}{}",
+        if e < 0 { '-' } else { '+' },
+        e.unsigned_abs()
+    )
 }
 
 #[cfg(test)]
@@ -425,9 +433,15 @@ mod tests {
 
     #[test]
     fn integers() {
-        assert_eq!(fmt("%d|%5d|%-5d|%05d", &[42, 42, 42, (-42i64) as u64]), "42|   42|42   |-0042");
+        assert_eq!(
+            fmt("%d|%5d|%-5d|%05d", &[42, 42, 42, (-42i64) as u64]),
+            "42|   42|42   |-0042"
+        );
         assert_eq!(fmt("%x %X %#x %o", &[255, 255, 255, 8]), "ff FF 0xff 10");
-        assert_eq!(fmt("%u %lld %I64d", &[u32::MAX as u64, (-5i64) as u64, 1 << 40]), "4294967295 -5 1099511627776");
+        assert_eq!(
+            fmt("%u %lld %I64d", &[u32::MAX as u64, (-5i64) as u64, 1 << 40]),
+            "4294967295 -5 1099511627776"
+        );
         assert_eq!(fmt("%.3d|%+d|% d", &[7, 7, 7]), "007|+7| 7");
         assert_eq!(fmt("%*d|%-*d|", &[4, 1, 4, 1]), "   1|1   |");
     }
@@ -436,7 +450,10 @@ mod tests {
     fn strings_and_chars() {
         let s = CString::new("hello").unwrap();
         let p = s.as_ptr() as u64;
-        assert_eq!(fmt("[%s][%8s][%-8s][%.2s][%c]", &[p, p, p, p, b'Z' as u64]), "[hello][   hello][hello   ][he][Z]");
+        assert_eq!(
+            fmt("[%s][%8s][%-8s][%.2s][%c]", &[p, p, p, p, b'Z' as u64]),
+            "[hello][   hello][hello   ][he][Z]"
+        );
         assert_eq!(fmt("%s", &[0]), "(null)");
         let w: Vec<u16> = "wide\0".encode_utf16().collect();
         assert_eq!(fmt("%ls %S", &[w.as_ptr() as u64, w.as_ptr() as u64]), "wide wide");
@@ -446,9 +463,15 @@ mod tests {
     #[test]
     fn floats() {
         let f = |v: f64| v.to_bits();
-        assert_eq!(fmt("%f %.2f %5.1f %08.3f", &[f(3.14159), f(3.14159), f(2.25), f(-1.5)]), "3.141590 3.14   2.2 -001.500");
+        assert_eq!(
+            fmt("%f %.2f %5.1f %08.3f", &[f(1.23456), f(1.23456), f(2.25), f(-1.5)]),
+            "1.234560 1.23   2.2 -001.500"
+        );
         assert_eq!(fmt("%e %.2E", &[f(12345.678), f(0.000123)]), "1.234568e+04 1.23E-04");
-        assert_eq!(fmt("%g %g %g %g", &[f(0.0001), f(123456.0), f(1234567.0), f(100.0)]), "0.0001 123456 1.23457e+06 100");
+        assert_eq!(
+            fmt("%g %g %g %g", &[f(0.0001), f(123456.0), f(1234567.0), f(100.0)]),
+            "0.0001 123456 1.23457e+06 100"
+        );
         assert_eq!(fmt("%f %f", &[f(f64::INFINITY), f(-f64::INFINITY)]), "inf -inf");
     }
 

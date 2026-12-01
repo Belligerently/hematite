@@ -5,8 +5,8 @@
 use std::f32::consts::{PI, TAU};
 
 use eframe::egui::{
-    self, pos2, vec2, Align2, Color32, CornerRadius, CursorIcon, Mesh, Pos2, Rect, Response, Sense,
-    Shape, Stroke, StrokeKind, Ui, Vec2,
+    self, pos2, vec2, Align2, Color32, CornerRadius, CursorIcon, Mesh, Pos2, Rect, Response, Sense, Shape, Stroke,
+    StrokeKind, Ui, Vec2,
 };
 
 use crate::theme::{self, Palette};
@@ -66,7 +66,11 @@ pub fn paint_icon(p: &egui::Painter, rect: Rect, icon: Icon, c: Color32) {
             p.circle_stroke(c0, s * 0.13, st);
         }
         Icon::Play => {
-            p.add(Shape::convex_polygon(vec![at(0.22, 0.1), at(0.9, 0.5), at(0.22, 0.9)], c, Stroke::NONE));
+            p.add(Shape::convex_polygon(
+                vec![at(0.22, 0.1), at(0.9, 0.5), at(0.22, 0.9)],
+                c,
+                Stroke::NONE,
+            ));
         }
         Icon::Stop => {
             let q = Rect::from_min_max(at(0.16, 0.16), at(0.84, 0.84));
@@ -78,13 +82,26 @@ pub fn paint_icon(p: &egui::Painter, rect: Rect, icon: Icon, c: Color32) {
         }
         Icon::Folder => {
             p.add(Shape::closed_line(
-                vec![at(0.02, 0.18), at(0.38, 0.18), at(0.48, 0.3), at(0.98, 0.3), at(0.98, 0.86), at(0.02, 0.86)],
+                vec![
+                    at(0.02, 0.18),
+                    at(0.38, 0.18),
+                    at(0.48, 0.3),
+                    at(0.98, 0.3),
+                    at(0.98, 0.86),
+                    at(0.02, 0.86),
+                ],
                 st,
             ));
         }
         Icon::File => {
             p.add(Shape::closed_line(
-                vec![at(0.18, 0.02), at(0.6, 0.02), at(0.84, 0.26), at(0.84, 0.98), at(0.18, 0.98)],
+                vec![
+                    at(0.18, 0.02),
+                    at(0.6, 0.02),
+                    at(0.84, 0.26),
+                    at(0.84, 0.98),
+                    at(0.18, 0.98),
+                ],
                 st,
             ));
             p.add(Shape::line(vec![at(0.6, 0.02), at(0.6, 0.26), at(0.84, 0.26)], st));
@@ -103,7 +120,11 @@ pub fn paint_icon(p: &egui::Painter, rect: Rect, icon: Icon, c: Color32) {
             let tangent = vec2(-a.sin(), a.cos());
             let normal = vec2(a.cos(), a.sin());
             p.add(Shape::convex_polygon(
-                vec![end + tangent * s * 0.18, end + normal * s * 0.14, end - normal * s * 0.14],
+                vec![
+                    end + tangent * s * 0.18,
+                    end + normal * s * 0.14,
+                    end - normal * s * 0.14,
+                ],
                 c,
                 Stroke::NONE,
             ));
@@ -123,14 +144,23 @@ pub fn paint_icon(p: &egui::Painter, rect: Rect, icon: Icon, c: Color32) {
             p.line_segment([at(0.82, 0.18), at(0.18, 0.82)], st);
         }
         Icon::Warning => {
-            p.add(Shape::closed_line(vec![at(0.5, 0.06), at(0.96, 0.9), at(0.04, 0.9)], st));
+            p.add(Shape::closed_line(
+                vec![at(0.5, 0.06), at(0.96, 0.9), at(0.04, 0.9)],
+                st,
+            ));
             p.line_segment([at(0.5, 0.36), at(0.5, 0.6)], st);
             p.circle_filled(at(0.5, 0.74), w * 0.75, c);
         }
         Icon::Trash => {
             p.line_segment([at(0.06, 0.2), at(0.94, 0.2)], st);
-            p.add(Shape::line(vec![at(0.36, 0.2), at(0.4, 0.06), at(0.6, 0.06), at(0.64, 0.2)], st));
-            p.add(Shape::closed_line(vec![at(0.16, 0.2), at(0.84, 0.2), at(0.76, 0.96), at(0.24, 0.96)], st));
+            p.add(Shape::line(
+                vec![at(0.36, 0.2), at(0.4, 0.06), at(0.6, 0.06), at(0.64, 0.2)],
+                st,
+            ));
+            p.add(Shape::closed_line(
+                vec![at(0.16, 0.2), at(0.84, 0.2), at(0.76, 0.96), at(0.24, 0.96)],
+                st,
+            ));
         }
         Icon::List => {
             for y in [0.2, 0.5, 0.8] {
@@ -141,12 +171,24 @@ pub fn paint_icon(p: &egui::Painter, rect: Rect, icon: Icon, c: Color32) {
         Icon::Save => {
             p.line_segment([at(0.5, 0.06), at(0.5, 0.64)], st);
             p.add(Shape::line(vec![at(0.26, 0.42), at(0.5, 0.66), at(0.74, 0.42)], st));
-            p.add(Shape::line(vec![at(0.06, 0.66), at(0.06, 0.94), at(0.94, 0.94), at(0.94, 0.66)], st));
+            p.add(Shape::line(
+                vec![at(0.06, 0.66), at(0.06, 0.94), at(0.94, 0.94), at(0.94, 0.66)],
+                st,
+            ));
         }
         Icon::Copy => {
             let a = Rect::from_min_max(at(0.3, 0.3), at(0.96, 0.96));
             p.rect_stroke(a, CornerRadius::same((s * 0.1) as u8), st, StrokeKind::Middle);
-            p.add(Shape::line(vec![at(0.12, 0.7), at(0.04, 0.7), at(0.04, 0.04), at(0.7, 0.04), at(0.7, 0.12)], st));
+            p.add(Shape::line(
+                vec![
+                    at(0.12, 0.7),
+                    at(0.04, 0.7),
+                    at(0.04, 0.04),
+                    at(0.7, 0.04),
+                    at(0.7, 0.12),
+                ],
+                st,
+            ));
         }
     }
 }
@@ -181,7 +223,11 @@ pub fn paint_logo(p: &egui::Painter, rect: Rect, accent: Color32) {
     let map = |q: Pos2| pos2(rect.left() + q.x * rect.width(), rect.top() + q.y * rect.height());
     for (tri, shade) in gem_facets() {
         let c = scale(accent, shade);
-        p.add(Shape::convex_polygon(tri.iter().map(|&q| map(q)).collect(), c, Stroke::new(0.6, c)));
+        p.add(Shape::convex_polygon(
+            tri.iter().map(|&q| map(q)).collect(),
+            c,
+            Stroke::new(0.6, c),
+        ));
     }
 }
 
@@ -202,7 +248,11 @@ pub fn app_icon() -> egui::IconData {
             }
         }
     }
-    egui::IconData { rgba, width: N as u32, height: N as u32 }
+    egui::IconData {
+        rgba,
+        width: N as u32,
+        height: N as u32,
+    }
 }
 
 fn in_triangle(q: Pos2, [a, b, c]: [Pos2; 3]) -> bool {
@@ -214,7 +264,11 @@ fn in_triangle(q: Pos2, [a, b, c]: [Pos2; 3]) -> bool {
 }
 
 fn scale(c: Color32, k: f32) -> Color32 {
-    Color32::from_rgb((c.r() as f32 * k) as u8, (c.g() as f32 * k) as u8, (c.b() as f32 * k) as u8)
+    Color32::from_rgb(
+        (c.r() as f32 * k) as u8,
+        (c.g() as f32 * k) as u8,
+        (c.b() as f32 * k) as u8,
+    )
 }
 
 // ------------------------------------------------------------------ cover art
@@ -222,7 +276,9 @@ fn scale(c: Color32, k: f32) -> Color32 {
 fn hash(s: &str) -> u64 {
     // FNV-1a (stable across runs and platforms), then a splitmix64 finalizer
     // so the low bits are well mixed too.
-    let mut h = s.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
+    let mut h = s.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+        (h ^ b as u64).wrapping_mul(0x0100_0000_01b3)
+    });
     h ^= h >> 30;
     h = h.wrapping_mul(0xbf58_476d_1ce4_e5b9);
     h ^= h >> 27;
@@ -317,7 +373,11 @@ pub fn paint_cover(p: &egui::Painter, rect: Rect, radius: f32, name: &str, show_
             })
             .collect();
         let alpha = if i % 2 == 0 { 18 } else { 10 };
-        let fill = if i % 3 == 0 { Color32::from_black_alpha(alpha * 2) } else { Color32::from_white_alpha(alpha) };
+        let fill = if i % 3 == 0 {
+            Color32::from_black_alpha(alpha * 2)
+        } else {
+            Color32::from_white_alpha(alpha)
+        };
         p_clip.add(Shape::convex_polygon(pts, fill, Stroke::NONE));
     }
 
@@ -360,7 +420,14 @@ pub struct Button<'a> {
 
 impl<'a> Button<'a> {
     pub fn new(kind: Kind, text: &'a str) -> Self {
-        Button { icon: None, text, kind, large: false, enabled: true, min_width: 0.0 }
+        Button {
+            icon: None,
+            text,
+            kind,
+            large: false,
+            enabled: true,
+            min_width: 0.0,
+        }
     }
     pub fn primary(text: &'a str) -> Self {
         Self::new(Kind::Primary, text)
@@ -390,22 +457,43 @@ impl<'a> Button<'a> {
 
     pub fn show(self, ui: &mut Ui) -> Response {
         let p = theme::palette(ui.ctx());
-        let (font, height, icon_size, pad) =
-            if self.large { (theme::semibold(16.0), 44.0, 16.0, 22.0) } else { (theme::semibold(13.5), 32.0, 13.0, 12.0) };
-        let galley = ui.painter().layout_no_wrap(self.text.to_owned(), font, Color32::PLACEHOLDER);
-        let gap = if self.text.is_empty() || self.icon.is_none() { 0.0 } else { 8.0 };
+        let (font, height, icon_size, pad) = if self.large {
+            (theme::semibold(16.0), 44.0, 16.0, 22.0)
+        } else {
+            (theme::semibold(13.5), 32.0, 13.0, 12.0)
+        };
+        let galley = ui
+            .painter()
+            .layout_no_wrap(self.text.to_owned(), font, Color32::PLACEHOLDER);
+        let gap = if self.text.is_empty() || self.icon.is_none() {
+            0.0
+        } else {
+            8.0
+        };
         let icon_w = if self.icon.is_some() { icon_size } else { 0.0 };
-        let pad = if self.text.is_empty() { (height - icon_size) / 2.0 } else { pad };
+        let pad = if self.text.is_empty() {
+            (height - icon_size) / 2.0
+        } else {
+            pad
+        };
         let width = (pad * 2.0 + icon_w + gap + galley.size().x).max(self.min_width);
         let sense = if self.enabled { Sense::click() } else { Sense::hover() };
         let (rect, resp) = ui.allocate_exact_size(vec2(width, height), sense);
-        let resp = if self.enabled { resp.on_hover_cursor(CursorIcon::PointingHand) } else { resp };
+        let resp = if self.enabled {
+            resp.on_hover_cursor(CursorIcon::PointingHand)
+        } else {
+            resp
+        };
 
         if ui.is_rect_visible(rect) {
             let hovered = resp.hovered() && self.enabled;
             let pressed = resp.is_pointer_button_down_on() && self.enabled;
             let (mut fill, mut fg, stroke) = match self.kind {
-                Kind::Primary => (if hovered { p.accent_hover } else { p.accent }, p.on_accent, Stroke::NONE),
+                Kind::Primary => (
+                    if hovered { p.accent_hover } else { p.accent },
+                    p.on_accent,
+                    Stroke::NONE,
+                ),
                 Kind::Secondary => (
                     if hovered { mix(p.raised, p.text, 0.06) } else { p.raised },
                     p.text,
@@ -530,7 +618,12 @@ pub fn swatch(ui: &mut Ui, color: Option<Color32>, selected: bool, tip: &str) ->
             _ => Color32::WHITE,
         };
         let ir = Rect::from_center_size(c, vec2(13.0, 13.0));
-        paint_icon(painter, ir, Icon::Check, if color.is_none() { Color32::BLACK } else { fg });
+        paint_icon(
+            painter,
+            ir,
+            Icon::Check,
+            if color.is_none() { Color32::BLACK } else { fg },
+        );
     }
     resp
 }
@@ -545,9 +638,16 @@ pub fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
     }
     let t = ui.ctx().animate_bool_responsive(resp.id, *on);
     let track = mix(p.raised, p.accent, t);
-    ui.painter().rect(rect, CornerRadius::same(11), track, Stroke::new(1.0, mix(p.border, p.accent, t)), StrokeKind::Inside);
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(11),
+        track,
+        Stroke::new(1.0, mix(p.border, p.accent, t)),
+        StrokeKind::Inside,
+    );
     let x = egui::lerp((rect.left() + 11.0)..=(rect.right() - 11.0), t);
-    ui.painter().circle_filled(pos2(x, rect.center().y), 8.0, Color32::WHITE);
+    ui.painter()
+        .circle_filled(pos2(x, rect.center().y), 8.0, Color32::WHITE);
     resp.on_hover_cursor(CursorIcon::PointingHand)
 }
 
@@ -556,23 +656,39 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T,
     let font = theme::semibold(13.0);
     let widths: Vec<f32> = options
         .iter()
-        .map(|(_, l)| ui.painter().layout_no_wrap(l.to_string(), font.clone(), p.text).size().x + 28.0)
+        .map(|(_, l)| {
+            ui.painter()
+                .layout_no_wrap(l.to_string(), font.clone(), p.text)
+                .size()
+                .x
+                + 28.0
+        })
         .collect();
     let total = vec2(widths.iter().sum::<f32>() + 8.0, 36.0);
     let (rect, mut resp) = ui.allocate_exact_size(total, Sense::hover());
-    ui.painter().rect(rect, CornerRadius::same(10), p.raised, Stroke::new(1.0, p.border), StrokeKind::Inside);
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(10),
+        p.raised,
+        Stroke::new(1.0, p.border),
+        StrokeKind::Inside,
+    );
     let mut x = rect.left() + 4.0;
     for ((v, label), w) in options.iter().zip(widths) {
         let r = Rect::from_min_size(pos2(x, rect.top() + 4.0), vec2(w, rect.height() - 8.0));
-        let item = ui.interact(r, resp.id.with(label), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+        let item = ui
+            .interact(r, resp.id.with(label), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand);
         let selected = *value == *v;
         if selected {
             ui.painter().rect_filled(r, CornerRadius::same(7), p.accent);
         } else if item.hovered() {
-            ui.painter().rect_filled(r, CornerRadius::same(7), mix(p.raised, p.text, 0.06));
+            ui.painter()
+                .rect_filled(r, CornerRadius::same(7), mix(p.raised, p.text, 0.06));
         }
         let fg = if selected { p.on_accent } else { p.text_dim };
-        ui.painter().text(r.center(), Align2::CENTER_CENTER, *label, font.clone(), fg);
+        ui.painter()
+            .text(r.center(), Align2::CENTER_CENTER, *label, font.clone(), fg);
         if item.clicked() && !selected {
             *value = *v;
             resp.mark_changed();
@@ -646,7 +762,8 @@ pub fn chip(ui: &mut Ui, text: &str, fg: Color32) -> Response {
     let galley = ui.painter().layout_no_wrap(text.to_owned(), theme::semibold(11.5), fg);
     let size = galley.size() + vec2(16.0, 8.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
-    ui.painter().rect_filled(rect, CornerRadius::same(11), fg.gamma_multiply(0.16));
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(11), fg.gamma_multiply(0.16));
     ui.painter().galley(rect.center() - galley.size() / 2.0, galley, fg);
     resp
 }
@@ -658,7 +775,14 @@ pub fn stat_tile(ui: &mut Ui, width: f32, label: &str, value: &str, caption: &st
         ui.set_width(width - 30.0);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            ui.add(egui::Label::new(egui::RichText::new(label.to_uppercase()).font(theme::semibold(11.0)).color(p.text_faint)).truncate());
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(label.to_uppercase())
+                        .font(theme::semibold(11.0))
+                        .color(p.text_faint),
+                )
+                .truncate(),
+            );
             ui.label(egui::RichText::new(value).font(theme::display(26.0)).color(color));
             ui.add(egui::Label::new(egui::RichText::new(caption).small().color(p.text_dim)).truncate());
         });
@@ -708,7 +832,12 @@ pub fn empty_state(ui: &mut Ui, icon_kind: Icon, title: &str, body: &str) {
         ui.add_space(24.0);
         let (rect, _) = ui.allocate_exact_size(vec2(72.0, 72.0), Sense::hover());
         ui.painter().circle_filled(rect.center(), 36.0, p.raised);
-        paint_icon(ui.painter(), Rect::from_center_size(rect.center(), Vec2::splat(30.0)), icon_kind, p.text_dim);
+        paint_icon(
+            ui.painter(),
+            Rect::from_center_size(rect.center(), Vec2::splat(30.0)),
+            icon_kind,
+            p.text_dim,
+        );
         ui.add_space(12.0);
         ui.label(egui::RichText::new(title).font(theme::semibold(18.0)).color(p.text));
         ui.label(egui::RichText::new(body).color(p.text_dim));

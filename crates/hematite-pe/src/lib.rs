@@ -261,7 +261,14 @@ impl<'a> PeFile<'a> {
             });
         }
 
-        Ok(PeFile { data, machine, timestamp, characteristics, optional, sections })
+        Ok(PeFile {
+            data,
+            machine,
+            timestamp,
+            characteristics,
+            optional,
+            sections,
+        })
     }
 
     pub fn data(&self) -> &'a [u8] {
@@ -329,7 +336,11 @@ impl<'a> PeFile<'a> {
                 // Some linkers leave the ILT empty; the IAT then holds the names on disk.
                 let lookup = if ilt != 0 { ilt } else { iat };
                 let symbols = self.read_thunks(lookup, iat)?;
-                out.push(ImportedDll { dll, delay_loaded: false, symbols });
+                out.push(ImportedDll {
+                    dll,
+                    delay_loaded: false,
+                    symbols,
+                });
                 desc += 20;
             }
         }
@@ -347,7 +358,11 @@ impl<'a> PeFile<'a> {
                 }
                 let dll = self.cstr_at_rva(name_rva)?;
                 let symbols = self.read_thunks(int, iat)?;
-                out.push(ImportedDll { dll, delay_loaded: true, symbols });
+                out.push(ImportedDll {
+                    dll,
+                    delay_loaded: true,
+                    symbols,
+                });
                 desc += 32;
             }
         }
@@ -367,9 +382,15 @@ impl<'a> PeFile<'a> {
                 ImportName::Ordinal(thunk as u16)
             } else {
                 let hn = (thunk & 0x7fff_ffff) as u32;
-                ImportName::Name { hint: self.u16_at_rva(hn)?, name: self.cstr_at_rva(hn + 2)? }
+                ImportName::Name {
+                    hint: self.u16_at_rva(hn)?,
+                    name: self.cstr_at_rva(hn + 2)?,
+                }
             };
-            symbols.push(ImportedSymbol { name, iat_rva: iat_rva + i * 8 });
+            symbols.push(ImportedSymbol {
+                name,
+                iat_rva: iat_rva + i * 8,
+            });
             i += 1;
             if i > 1 << 16 {
                 return Err(Error::Unsupported("unterminated import thunk table".into()));
@@ -414,7 +435,12 @@ impl<'a> PeFile<'a> {
             } else {
                 None
             };
-            out.push(Export { ordinal: base + i as u32, name, rva, forwarder });
+            out.push(Export {
+                ordinal: base + i as u32,
+                name,
+                rva,
+                forwarder,
+            });
         }
         Ok(out)
     }
@@ -441,7 +467,10 @@ impl<'a> PeFile<'a> {
                     10 => RelocKind::Dir64,
                     k => RelocKind::Other(k),
                 };
-                out.push(Relocation { rva: page + (entry & 0xfff) as u32, kind });
+                out.push(Relocation {
+                    rva: page + (entry & 0xfff) as u32,
+                    kind,
+                });
             }
             off += block;
         }

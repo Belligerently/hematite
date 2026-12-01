@@ -112,7 +112,9 @@ pub fn run(image: &Image) -> Result<u32, LoadError> {
         })
         .map_err(|e| LoadError::Map(format!("spawning guest thread: {e}")))?;
 
-    handle.join().map_err(|_| LoadError::Map("guest thread panicked".into()))?
+    handle
+        .join()
+        .map_err(|_| LoadError::Map("guest thread panicked".into()))?
 }
 
 /// Start a new guest thread running `start(param)` (a Windows
@@ -126,7 +128,11 @@ pub fn spawn_guest_thread(
     on_exit: Box<dyn FnOnce(u32) + Send>,
 ) -> Result<(), LoadError> {
     let p = PROCESS.get().ok_or_else(|| LoadError::Map("no guest process".into()))?;
-    let stack = if stack_size == 0 { p.default_stack } else { stack_size.clamp(MIN_STACK, MAX_STACK) };
+    let stack = if stack_size == 0 {
+        p.default_stack
+    } else {
+        stack_size.clamp(MIN_STACK, MAX_STACK)
+    };
     std::thread::Builder::new()
         .name("guest".into())
         .stack_size(stack)
