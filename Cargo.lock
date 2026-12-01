@@ -1470,7 +1470,7 @@ dependencies = [
 
 [[package]]
 name = "hematite-cli"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "hematite-kernel",
  "hematite-loader",
@@ -1480,7 +1480,7 @@ dependencies = [
 
 [[package]]
 name = "hematite-gui"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "eframe",
  "hematite-kernel",
@@ -1495,7 +1495,7 @@ dependencies = [
 
 [[package]]
 name = "hematite-kernel"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "hematite-loader",
  "hematite-pe",
@@ -1503,21 +1503,21 @@ dependencies = [
 
 [[package]]
 name = "hematite-loader"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "hematite-pe",
 ]
 
 [[package]]
 name = "hematite-package"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "zip",
 ]
 
 [[package]]
 name = "hematite-pe"
-version = "2026.12.1"
+version = "2026.12.2"
 
 [[package]]
 name = "hermit-abi"

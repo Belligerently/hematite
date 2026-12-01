@@ -49,6 +49,9 @@ jobs:
           name="hematite-$VERSION-linux-x86_64"
           mkdir -p "dist/$name"
           cp target/release/hematite target/release/hematite-gui "dist/$name/"
+          # Release profile keeps line-level debug info for local profiling;
+          # strip it from shipped binaries (the GUI goes from ~230 MB to ~25 MB).
+          strip "dist/$name/hematite" "dist/$name/hematite-gui"
           cp LICENSE README.md CONTRIBUTING.md "dist/$name/"
           cp crates/hematite-gui/assets/fonts/Inter-OFL.txt "dist/$name/"
           "dist/$name/hematite" --version
