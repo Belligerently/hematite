@@ -1,0 +1,9 @@
+[package]
+name = "hematite-pe"
+description = "PE32+ (x86-64 Windows/Xbox One executable) parser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]

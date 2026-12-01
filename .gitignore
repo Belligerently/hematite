@@ -1,0 +1,10 @@
+/target
+tests/homebrew/*/build/
+
+# Never commit game content, dumps, keys or console firmware.
+*.xvd
+*.xvc
+*.msixvc
+*.cik
+*.key
+dumps/

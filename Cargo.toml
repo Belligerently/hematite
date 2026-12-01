@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/hematite-pe",
+    "crates/hematite-loader",
+    "crates/hematite-kernel",
+    "crates/hematite-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/Belligerently/hematite"
+
+[workspace.dependencies]
+hematite-pe = { path = "crates/hematite-pe" }
+hematite-loader = { path = "crates/hematite-loader" }
+hematite-kernel = { path = "crates/hematite-kernel" }
+
+[profile.release]
+debug = 1

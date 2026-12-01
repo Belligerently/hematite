@@ -1,0 +1,20 @@
+; Import definitions for kernelx.dll, used only to build test programs.
+; Written by hand from public Win32 names; no Microsoft files are used.
+LIBRARY kernelx.dll
+EXPORTS
+    CreateEventW
+    ExitProcess
+    GetCurrentProcessId
+    GetCurrentThreadId
+    GetLastError
+    GetProcessHeap
+    GetStdHandle
+    HeapAlloc
+    HeapFree
+    QueryPerformanceCounter
+    QueryPerformanceFrequency
+    SetLastError
+    Sleep
+    VirtualAlloc
+    VirtualFree
+    WriteFile

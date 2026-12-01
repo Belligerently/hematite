@@ -1,0 +1,9 @@
+[package]
+name = "hematite-kernel"
+description = "High-level implementations of Xbox One system DLL exports (kernelx, kernel32, ...)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]

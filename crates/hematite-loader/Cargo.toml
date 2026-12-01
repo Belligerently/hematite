@@ -1,0 +1,10 @@
+[package]
+name = "hematite-loader"
+description = "Maps PE32+ images into a Linux process and runs them natively"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+hematite-pe.workspace = true

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Minimal manifest so `hematite run tests/homebrew/hello/build` exercises the package path. -->
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10">
+  <Identity Name="Hematite.HelloHomebrew" Publisher="CN=Hematite" Version="0.1.0.0" />
+  <Applications>
+    <Application Id="App" Executable="hello.exe" EntryPoint="Hello.App" />
+  </Applications>
+</Package>
