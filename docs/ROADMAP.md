@@ -99,9 +99,63 @@ games, never by leaked SDKs (see [CONTRIBUTING.md](../CONTRIBUTING.md)).
   GCN GPU, shared CPU/GPU memory and ESRAM.
 - **Xbox Live / XSAPI:** stubs so titles boot offline.
 
+## ARM64 hosts (planned, via FEX-Emu or Box64)
+
+Hematite runs title code natively, so ARM64 machines need an x86-64
+translator. We won't write our own. Instead we build on
+[FEX-Emu](https://github.com/FEX-Emu/FEX) or
+[Box64](https://github.com/ptitSeb/box64) (both MIT-licensed, so they're
+GPL-compatible). ARM support lives in `main` behind build features, not in a
+long-lived branch.
+
+**Stage 1: run x86-64 Hematite under a translator** (after the first windowed
+homebrew works). No code changes are expected. FEX or Box64 translates
+Hematite and the title together; Box64 additionally runs host libraries such as
+libc and Vulkan natively. We document results per device and fix anything that
+assumes real x86 hardware. Things to check:
+
+- **GS:** `arch_prctl(ARCH_SET_GS)` and GS-relative loads have to be emulated
+  faithfully.
+- **Page size:** Windows images assume 4 KB pages. On 16 KB-page kernels,
+  run inside a 4 KB-page microVM (as Asahi Linux does for x86 games with
+  muvm + FEX), or teach the loader to handle sections that don't fill whole
+  host pages.
+- **Speed:** translating our own Rust code (HLE, graphics translation) costs
+  performance.
+
+**Stage 2: native ARM64 Hematite with an embedded translator** (after
+Direct3D 11 → Vulkan works, when host-side performance matters). Hematite is
+built for aarch64 and hands only *title* code to the translator (FEX's core
+library, FEXCore):
+
+- Calls from the title into the import table leave the translator and run our
+  Rust code natively, so graphics, the CRT and the kernel run at full speed.
+  It's the same idea as Windows' ARM64EC and Wine's FEX integration.
+- Work involved:
+  - a calling-convention bridge from the emulated x64 register state to our
+    functions and back;
+  - translator state per guest thread, with GS set in the emulated context;
+  - probably patches against FEXCore, which isn't a stable embedding API.
+- Planned as `--features arm64-fex`, with x86-64 staying the default build.
+
+**Keeping the door open now:** every call from a title into Hematite goes
+through the import table or trap stubs, which is exactly the boundary Stage 2
+needs. New features must keep it that way. Titles must never be handed raw
+pointers to Rust code by any other route without that route going through the
+same mechanism.
+
+**Test devices available to the project:**
+
+| Device | OS | Pages | Notes |
+|---|---|---|---|
+| Apple M2 | Asahi Linux (Void) | 16 KB | Needs a 4 KB microVM (muvm) or loader support for 16 KB pages |
+| Raspberry Pi 500 (Cortex-A76) | Void Linux | 4 KB or 16 KB, depending on the kernel build (check `getconf PAGESIZE`) | Slowest; good for finding performance cliffs |
+| Snapdragon X2 Elite laptop | Windows 11 | 4 KB under WSL2 | Easiest first test: ARM64 Linux in WSL2 with FEX; GPU access is limited there |
+
 ## Non-goals
 
-- CPU emulation or non-x86-64 hosts.
+- Writing our own CPU emulator or recompiler. ARM64 hosts go through FEX-Emu
+  or Box64 (see above); other architectures are out of scope.
 - Running anything without the user supplying it legally.
 - Desktop-Windows features console titles don't use (GDI, the registry beyond
   what titles read, installers).

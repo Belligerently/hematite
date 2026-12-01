@@ -208,6 +208,15 @@ drive letter is dropped. A real virtual file system (package root, app data,
   page, optionally run a title, save a screenshot and quit. It's used to check
   UI changes without a person at the keyboard.
 
+## Portability
+
+Only x86-64 Linux is supported today. The x86-specific parts are confined to
+`hematite-loader` (GS/TEB setup, trap stubs) and `hematite-kernel` (the
+`extern "win64"` exports and the variadic thunks). The PE parser, package
+handling and most of the GUI are portable. ARM64 support is planned on top of
+FEX-Emu or Box64, without our own recompiler; see
+[ROADMAP.md](ROADMAP.md#arm64-hosts-planned-via-fex-emu-or-box64).
+
 ## Security
 
 Hematite is **not a sandbox**. A title runs as native code inside a normal

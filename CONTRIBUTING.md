@@ -66,8 +66,11 @@ cargo test          # also builds the Windows test programs with mingw
 cargo run -p hematite-gui
 ```
 
-Hematite only targets **x86-64 Linux**. Guest code runs natively, so other
-architectures would need a CPU emulator, which is out of scope.
+Hematite targets **x86-64 Linux** today. Guest code runs natively, so other
+architectures need an x86-64 translator. ARM64 is planned on top of FEX-Emu or
+Box64 (see [the roadmap](docs/ROADMAP.md#arm64-hosts-planned-via-fex-emu-or-box64)).
+Keep calls from titles into Hematite going through the import table or trap
+stubs, so that boundary stays translator-friendly.
 
 Before opening a pull request:
 
