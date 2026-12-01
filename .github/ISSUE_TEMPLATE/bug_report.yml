@@ -1,0 +1,34 @@
+name: Bug report
+description: Something in Hematite itself is broken (the app, CLI, loader, packaging...).
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Terminal output, console log, or screenshots of the app.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Hematite version / commit
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Linux distribution, desktop (Wayland/X11), GPU

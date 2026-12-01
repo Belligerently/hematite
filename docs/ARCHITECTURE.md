@@ -1,0 +1,226 @@
+# Architecture
+
+How Hematite runs an Xbox One title on Linux, and where each piece lives.
+
+## The core idea: no CPU emulation
+
+The Xbox One's CPU is an AMD Jaguar, ordinary x86-64. Titles are 64-bit
+Windows PE executables built for a trimmed-down Windows kernel. So Hematite
+doesn't translate instructions: it loads the executable into a Linux process
+and runs its code directly on the host CPU. The work is everything *around*
+the code:
+
+- **Loading:** mapping the PE image, relocating it and linking its imports.
+- **The environment Windows code expects:** thread state reachable through
+  the GS segment, TLS and the calling convention.
+- **The system DLLs titles call:** reimplemented in Rust (high-level
+  emulation, HLE).
+
+This makes Hematite closer to Wine than to RPCS3 or Xenia, but narrower: it
+only needs the parts of Windows that console titles use, and it can model
+Xbox-specific behavior directly.
+
+```mermaid
+flowchart LR
+    A[".appx / .msix / folder / .exe"] --> B["hematite-package<br/>manifest, extraction"]
+    B --> C["hematite-pe<br/>parse headers, imports, relocs"]
+    C --> D["hematite-loader<br/>map, relocate, link imports"]
+    E["hematite-kernel<br/>kernel32 / kernelx, CRT, ..."] -- resolver --> D
+    D --> F["guest thread<br/>GS → TEB, run entry point"]
+    F -- calls via IAT --> E
+```
+
+## Crates
+
+| Crate | Depends on | Role |
+|---|---|---|
+| `hematite-pe` | nothing | Bounds-checked PE32+ parser. All input is untrusted. |
+| `hematite-loader` | pe | Maps images, applies relocations, fills the IAT, creates guest threads. Knows nothing about specific DLLs. |
+| `hematite-kernel` | pe, loader | Rust implementations of system DLL exports, plus the resolver that maps `dll!name` to them. |
+| `hematite-package` | zip | App packages, manifests, artwork, library scanning. |
+| `hematite-cli` | all | `hematite inspect` / `hematite run`; end-to-end tests. |
+| `hematite-gui` | all + egui | Desktop app. |
+
+The loader takes the resolver as a function argument, so it stays independent
+of the kernel. The kernel depends on the loader only to start guest threads.
+
+## Process model
+
+- **CLI:** `hematite run` loads the title into its own process and runs it
+  on a dedicated guest thread.
+- **GUI:** the app never runs guest code itself. Pressing Play starts a
+  child process (`hematite-gui __run-guest <title>`) and streams its stdout
+  and stderr into the console. A crash, a hang or `ExitProcess` in the title
+  can't take the UI down, and Stop simply kills the child.
+
+One guest process holds exactly one title. Process-wide guest state (PEB,
+TLS template, image base) lives in a `OnceLock` in `hematite-loader`.
+
+## Loading a title
+
+1. **Resolve the title** (`hematite-package::open`):
+   - A **package file** (`.appx`, `.msix`) is a zip with `AppxManifest.xml` at
+     its root. The manifest's `Executable` is extracted into
+     `~/.cache/hematite/packages/<name>-<size>-<mtime>/`.
+   - A **bundle** (`.appxbundle`, `.msixbundle`) resolves to its x64
+     application package first.
+   - Entry names are percent-decoded and sanitised: absolute paths and `..`
+     are rejected.
+   - Before running, `prepare_for_run` extracts the whole package so the
+     title can find its DLLs and assets.
+   - An **unpacked package folder** works the same way without extraction.
+     A **bare `.exe`** is used directly.
+2. **Parse** the PE (`hematite-pe`): headers, sections, imports
+   (including delay-load), exports, base relocations and the TLS directory.
+3. **Map** (`hematite-loader::load`):
+   - Reserve `SizeOfImage` at the preferred base with `MAP_FIXED_NOREPLACE`.
+     If that range is taken, map anywhere, which is allowed when the image has
+     relocations or is marked `DYNAMIC_BASE` without `RELOCS_STRIPPED`.
+   - Copy headers and section data.
+   - Apply `DIR64`/`HIGHLOW` relocations if the image moved.
+   - For every import, ask the resolver for a host address. Imports with no
+     implementation get a **trap stub** (see below).
+   - Capture the TLS template and callbacks.
+   - Apply per-section page protections. Images whose section alignment is
+     below the page size stay RWX.
+4. **Run** (`hematite-loader::run`): build the PEB, start the guest main
+   thread, enter the guest environment and call the entry point.
+
+### Trap stubs for missing imports
+
+An import Hematite doesn't implement still gets a valid address, so a title
+can load and run until it actually *calls* something missing. Each stub is
+22 bytes of machine code:
+
+```text
+mov rcx, <import index>
+mov rax, <unimplemented_import handler>
+jmp rax
+```
+
+The handler prints `guest called unimplemented import dll!Name` and exits
+with code 70. The GUI turns these lines into the "missing functions" callouts
+and records them in play history. This report is the project's main
+to-do list.
+
+## Guest threads and the TEB
+
+Windows x64 code finds its thread state through the **GS segment**:
+
+| GS offset | Field |
+|---|---|
+| `0x08` / `0x10` | Stack base / limit |
+| `0x30` | TEB self pointer |
+| `0x40` / `0x48` | Process id / thread id |
+| `0x58` | Thread-local storage array |
+| `0x60` | PEB (`+0x10` = image base) |
+
+glibc uses FS for its own TLS on x86-64 and never touches GS. So each guest
+thread allocates a TEB and points GS at it with `arch_prctl(ARCH_SET_GS)`.
+Rust and glibc code on the same thread keeps working through FS, which is
+what lets guest code call straight into Rust functions.
+
+Every guest thread (the main thread and any `CreateThread`):
+
+1. gets a fresh TEB;
+2. gets its own copy of the image's TLS template (slot 0 of the TLS array);
+3. runs the image's TLS callbacks (`DLL_PROCESS_ATTACH` for the main thread,
+   `DLL_THREAD_ATTACH` for others);
+4. calls the entry point or thread start routine.
+
+## System functions (`hematite-kernel`)
+
+### Resolving imports
+
+`dll_family` collapses the many names a DLL is imported under into one
+implementation:
+
+| Family | DLL names |
+|---|---|
+| `kernel` | `kernelx`, `kernel32`, `kernelbase`, `api-ms-win-core-*` |
+| `crt` | `msvcrt`, `ucrtbase`, `vcruntime140*`, `api-ms-win-crt-*` |
+
+Each family has a `resolve(name)` table generated by a small `table!` macro
+that maps export names to `extern "win64"` functions. Because Rust supports
+the Windows x64 calling convention natively, there is no translation layer:
+the guest's `call [IAT slot]` lands directly in Rust.
+
+### Handles and synchronization (`handles.rs`, `sync.rs`)
+
+- Guest `HANDLE`s index a table of objects: events, mutexes, semaphores,
+  threads and files. Standard-stream handles are fixed values that map to
+  file descriptors 0, 1 and 2.
+- All waitable state sits behind **one lock and one condition variable**.
+  This makes `WaitForMultipleObjects` (including wait-all) simple and
+  correct. It can become finer-grained if profiling ever demands it.
+- `CRITICAL_SECTION`s live in guest memory, so Hematite keys its own
+  recursive locks by the structure's address. SRW locks currently reuse the
+  same exclusive lock.
+- `TlsAlloc`/`TlsGetValue` and `FlsAlloc` are backed by Rust thread-locals.
+- `GetLastError` is a Rust thread-local.
+
+### The C runtime (`crt/`)
+
+UWP titles link the Universal CRT; mingw-built homebrew links msvcrt. Both
+use one implementation.
+
+- **Startup:** `__getmainargs`, `_initterm`, `atexit`/onexit tables and
+  `exit` run the title's constructors and destructors. `exit` runs atexit
+  handlers and flushes streams before leaving.
+- **Streams:** guest `FILE*` values are opaque addresses. stdin, stdout and
+  stderr live in a static block laid out like msvcrt's `_iob` (48 bytes per
+  entry), because titles index it directly. `fopen` hands out small heap
+  blocks. A registry maps each address to a buffered host stream.
+- **Formatting:** `crt/format.rs` implements printf with **Microsoft**
+  semantics (32-bit `long`, `%I64d`, `%S` for wide strings, uppercase
+  16-digit `%p`, at-least-two-digit exponents, `_vsnprintf` truncation rules)
+  and has unit tests.
+- **Variadic functions:** stable Rust can't define C-variadic functions. The
+  Windows x64 convention helps: callers always reserve 32 bytes of home space
+  for the four register arguments, immediately before the stack arguments. A tiny
+  assembly thunk per function spills `RCX`/`RDX`/`R8`/`R9` into that space,
+  which turns the whole argument list into one contiguous array, and calls a
+  normal Rust function with a pointer to it (`crt/variadic.rs`). `va_list` is
+  the same kind of pointer, so `vprintf` and friends share the formatter.
+- Strings, memory and math mostly forward to the host libc, with Windows
+  type widths (`strtol` returns a 32-bit `long`, for example).
+
+### Paths
+
+Guest paths are converted by `host_path`: backslashes become slashes and a
+drive letter is dropped. A real virtual file system (package root, app data,
+`C:` mapping) is still on the roadmap.
+
+## The desktop app (`hematite-gui`)
+
+- **Pages:** Library, Title, Console and Settings in a sidebar layout.
+  `app.rs` holds the state and pages; `widgets.rs` has the custom-drawn
+  controls and vector icons; `theme.rs` has the palettes, accent derivation
+  and fonts (Inter, bundled under the OFL).
+- **Compatibility** on cards is the share of a title's imports that the
+  kernel can resolve, computed by parsing the executable (`inspect.rs`).
+- **Settings** live in `~/.config/hematite/settings.toml` and **play
+  history** in `history.toml` next to it. Both are written atomically
+  (temp file, then rename).
+- **Artwork** comes from the manifest (`Square150x150Logo`, falling back to
+  `Logo`), resolving MRT qualifier variants like `Logo.scale-200.png`.
+- **Automation:** `HEMATITE_GUI_SCREENSHOT` and related variables render a
+  page, optionally run a title, save a screenshot and quit. It's used to check
+  UI changes without a person at the keyboard.
+
+## Security
+
+Hematite is **not a sandbox**. A title runs as native code inside a normal
+Linux process, with your user's permissions. Only run software you trust,
+just as you would with any native program or with Wine. Package extraction
+rejects path traversal, and the PE parser bounds-checks everything. But once a
+title runs, it can do anything your user account can.
+
+## Known gaps
+
+- No structured exception handling (SEH). `__C_specific_handler` is a stub,
+  so titles that rely on catching their own exceptions will crash.
+- No graphics, audio, input, WinRT or UWP app model yet.
+- Only one loaded image: DLLs shipped inside a package aren't loaded yet.
+- Code-page conversion handles UTF-8 and Latin-1 only.
+- The guest environment block is empty.

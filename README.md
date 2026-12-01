@@ -2,87 +2,127 @@
 
 A Linux-native, open-source Xbox One runtime, written in Rust.
 
-> Early development. Hematite runs small homebrew test programs (C runtime,
-> threads, files), not games yet.
+> **Early development.** Hematite runs small homebrew test programs (C runtime,
+> threads, files), not games yet. Graphics, input and the UWP app model are
+> next. See the [roadmap](docs/ROADMAP.md).
 
-## How it works
+## What it is
 
-Xbox One titles are x86-64 PE executables running on a trimmed-down Windows
-kernel. The CPU is ordinary x86-64, so Hematite does **not** emulate a CPU. It:
+Xbox One titles are x86-64 Windows executables running on a trimmed-down
+Windows. Because the CPU is ordinary x86-64, Hematite doesn't emulate a CPU.
+It loads the title into a Linux process, runs its code natively, and
+reimplements the system libraries the title calls (kernel, C runtime and,
+soon, WinRT and Direct3D) in Rust.
 
-1. parses the executable (`hematite-pe`),
-2. maps it into a Linux process, applies relocations and points its imports at
-   native Rust implementations of the Xbox system DLLs (`hematite-loader`,
-   `hematite-kernel`),
-3. runs it directly on a thread whose GS segment points at a Windows-style TEB.
+Today that makes Hematite something like a small, console-focused Wine. The
+Xbox-specific layers (the UWP app model, Direct3D to Vulkan, controller input,
+then Xbox-only APIs) are what the roadmap builds next. How it all fits
+together is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-Implemented so far: the core of `kernelx`/`kernel32` (memory, heaps, threads,
-events, mutexes, semaphores, critical sections, TLS, files, modules) and the
-C runtime (`msvcrt`, `ucrtbase`, `api-ms-win-crt-*`: startup, stdio,
-printf-family formatting, strings, math). Graphics (D3D11.X / D3D12.X →
-Vulkan), the UWP app model, audio and input come next.
+## Status
 
-| Crate | Purpose |
+| Area | State |
 |---|---|
-| `hematite-pe` | Dependency-free, bounds-checked PE32+ parser |
-| `hematite-loader` | Maps, relocates and links images; guest threads and TEB/PEB |
-| `hematite-kernel` | HLE of `kernelx` / `kernel32` / `api-ms-win-core-*` exports |
-| `hematite-package` | Opens `.appx`/`.msix` packages and bundles, reads `AppxManifest.xml`, scans folders |
-| `hematite-cli` | The `hematite` command |
-| `hematite-gui` | Desktop app (egui): library, launcher, log, inspector, settings |
+| PE loading, relocation, imports, TLS | ✅ Working |
+| Threads, events, mutexes, semaphores, critical sections, waits | ✅ Working |
+| Files (`CreateFile`, C stdio), modules, memory, time | ✅ Working |
+| C runtime (`msvcrt`, `ucrtbase`, `api-ms-win-crt-*`) | ✅ Core functions |
+| `.appx` / `.msix` packages and bundles | ✅ Working |
+| Desktop app (library, console, inspector, settings) | ✅ Working |
+| Structured / C++ exceptions | ⏳ Next |
+| WinRT and UWP app model (CoreApplication, CoreWindow) | ⏳ Next |
+| Direct3D 11 → Vulkan | ⏳ Next |
+| Controller input, audio | ⏳ Planned |
+| Direct3D 12, Xbox-only APIs, retail containers | 🔬 Research |
 
 ## Building
 
-```sh
-cargo build
-```
-
-The test programs need mingw-w64 and zip (`sudo dnf install mingw64-gcc zip`).
-`cargo test` builds them automatically:
+Requirements: x86-64 Linux and a recent stable Rust toolchain. The test
+programs also need mingw-w64 and `zip`.
 
 ```sh
-cargo test
+# Fedora
+sudo dnf install cargo rust mingw64-gcc zip
+# Debian / Ubuntu
+sudo apt install cargo rustc gcc-mingw-w64-x86-64 zip
+
+cargo build --release
+cargo test            # builds the Windows test programs too
 ```
 
 ## Usage
 
-```sh
-hematite inspect path/to/title.exe        # headers, sections, imports (+ = implemented)
-hematite run     path/to/title.exe
-hematite run     path/to/package.appx      # .appx/.msix/bundles, extracted to ~/.cache/hematite
-hematite run     path/to/unpacked-package/ # reads Executable= from AppxManifest.xml
-```
-
-`HEMATITE_FORCE_RELOCATE=1` loads the image away from its preferred base.
-
 ### Desktop app
 
 ```sh
-cargo run -p hematite-gui
+cargo run --release -p hematite-gui
 ```
 
-Add a library folder, pick a title and press Run. Each title runs in its own
-child process, so a crashing title never takes the app down. The Inspector tab
-shows which system functions a title needs and which Hematite already
-implements; the Log tab shows output and any missing functions hit at runtime.
-Settings and play history live in `~/.config/hematite/`.
+- **Add titles:** add a library folder, or drop folders, `.appx`/`.msix`
+  packages or `.exe` files onto the window. Packages show their own artwork.
+- **Run:** press **Play**. Each title runs in its own process, so a crash
+  never takes the app down.
+- **Title page:** shows compatibility (the share of system functions
+  Hematite implements), play history and every function the title imports.
+- **Console:** streams output and lists any missing functions a run hits.
+  That list is how you find what to implement next.
+- **Settings:** theme, accent color, interface size, library layout and debug
+  options. Settings and play history live in `~/.config/hematite/`.
 
-Packages show their own tile artwork. Drop a folder onto the window to add it
-to the library, or a package/`.exe` to open it. Shortcuts: <kbd>Ctrl</kbd>+<kbd>F</kbd>
-search, <kbd>F5</kbd> rescan, <kbd>Enter</kbd> play the open title,
-<kbd>Esc</kbd> back to the library, <kbd>Ctrl</kbd>+<kbd>L</kbd> console,
-<kbd>Ctrl</kbd>+<kbd>,</kbd> settings. Right-click a title for more actions.
+| Shortcut | Action |
+|---|---|
+| <kbd>Ctrl</kbd>+<kbd>F</kbd> | Search the library |
+| <kbd>F5</kbd> | Rescan library folders |
+| <kbd>Enter</kbd> | Play the open title |
+| <kbd>Esc</kbd> | Back to the library |
+| <kbd>Ctrl</kbd>+<kbd>L</kbd> | Console |
+| <kbd>Ctrl</kbd>+<kbd>,</kbd> | Settings |
+
+Right-click a title for more actions.
 
 For automated UI checks, `HEMATITE_GUI_SCREENSHOT=out.ppm` (with optional
-`HEMATITE_GUI_PAGE`, `HEMATITE_GUI_SELECT`, `HEMATITE_GUI_AUTORUN=1`) saves a
-screenshot and exits.
+`HEMATITE_GUI_PAGE`, `HEMATITE_GUI_SELECT` and `HEMATITE_GUI_AUTORUN=1`)
+renders a page, saves a screenshot and exits.
+
+### Command line
+
+```sh
+hematite inspect path/to/title.appx   # headers, sections, imports (+ = implemented)
+hematite run     path/to/title.appx   # .appx/.msix/bundles, unpacked folders or .exe
+```
+
+Packages are extracted to `~/.cache/hematite/packages/`.
+`HEMATITE_FORCE_RELOCATE=1` loads the image away from its preferred address,
+to test relocation.
+
+## Security
+
+Hematite is **not a sandbox**. Titles run as native code with your user's
+permissions, just as programs do under Wine. Only run software you trust.
 
 ## Legal
 
-Hematite contains no Microsoft code, SDK headers, keys or firmware, and never
-will. It runs software you have the right to run: your own homebrew, or
-content you dumped from your own console. Pull requests containing copyrighted
-or leaked material will be rejected.
+Hematite contains no Microsoft code, SDK material, keys or firmware, and never
+will. It's developed clean-room from public documentation and from observing
+software's behavior. It doesn't use leaked SDKs. It runs software you have the
+right to run: homebrew, or content you dumped from your own console. See the
+[clean-room policy](CONTRIBUTING.md#clean-room-policy).
+
+Xbox and Xbox One are trademarks of Microsoft. Hematite is not affiliated with
+or endorsed by Microsoft.
+
+## Contributing
+
+Contributions are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md),
+which covers the clean-room rules, building and testing, and a step-by-step
+guide to implementing the system functions titles need. To report how a title
+behaves, use the *Compatibility report* issue template.
+
+| Document | What's in it |
+|---|---|
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Clean-room policy, building, adding functions, code style |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How loading, threads, the kernel and the CRT work |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | What's done and the order of what's next |
 
 ## License
 

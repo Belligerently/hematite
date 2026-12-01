@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Contributing guide and clean-room policy
+    url: https://github.com/Belligerently/hematite/blob/main/CONTRIBUTING.md
+    about: Read this before contributing code or information about the Xbox One.

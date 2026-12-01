@@ -1,0 +1,70 @@
+name: Compatibility report
+description: Report how a homebrew app or title behaves in Hematite.
+title: "[Compat] "
+labels: ["compatibility"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing! Please **don't attach game files, packages you didn't build, or dumps**.
+        The import summary and missing-function names are what helps most.
+  - type: input
+    id: title
+    attributes:
+      label: Title
+      description: Name and version, and where it comes from (e.g. "RetroArch UWP 1.19.1, libretro buildbot" or "my own build").
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options:
+        - Homebrew / Dev Mode app (.appx / .msix)
+        - Unpacked package folder
+        - Standalone .exe
+        - Retail title (dumped from my own console)
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: How far does it get?
+      options:
+        - Doesn't load (error before running)
+        - Stops at a missing function
+        - Crashes or hangs
+        - Runs, with problems
+        - Works
+    validations:
+      required: true
+  - type: textarea
+    id: missing
+    attributes:
+      label: Missing functions
+      description: The "Missing functions" box from the Console or title page, or the `guest called unimplemented import` lines.
+      render: text
+  - type: textarea
+    id: inspect
+    attributes:
+      label: Import summary
+      description: Output of `hematite inspect <title>` (the imports section is enough).
+      render: text
+  - type: textarea
+    id: log
+    attributes:
+      label: Console output
+      description: Relevant lines from the Console (the Save button writes them to a file).
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Hematite version / commit
+      placeholder: "e.g. 0.1.0 at 7df818a"
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Linux distribution, CPU and GPU
+      placeholder: "e.g. Fedora 45, Ryzen 7 7700, Radeon RX 7800 XT"
