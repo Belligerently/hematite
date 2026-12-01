@@ -1,7 +1,9 @@
 name: Release
 
 # Push a tag named after the workspace version (e.g. v2026.12.1) to publish
-# a GitHub release with prebuilt binaries. See CONTRIBUTING.md, "Versioning".
+# a GitHub release with prebuilt binaries. The release text comes from
+# docs/releases/<version>.md, plus the commit, toolchain and checksum.
+# See CONTRIBUTING.md, "Versioning".
 on:
   push:
     tags: ["v*"]
@@ -26,6 +28,10 @@ jobs:
             exit 1
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
+          if [ ! -f "docs/releases/$version.md" ]; then
+            echo "::error::Missing release notes: docs/releases/$version.md"
+            exit 1
+          fi
       - name: Install mingw-w64 and zip (for the tests)
         run: |
           sudo apt-get update
@@ -49,6 +55,21 @@ jobs:
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
           echo "ARCHIVE=$name.tar.gz" >> "$GITHUB_ENV"
+      - name: Write release notes
+        run: |
+          {
+            cat "docs/releases/$VERSION.md"
+            echo
+            echo "## Build"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Commit | [\`${GITHUB_SHA:0:7}\`](https://github.com/$GITHUB_REPOSITORY/commit/$GITHUB_SHA) |"
+            echo "| Built | $(date -u +%Y-%m-%d) on ubuntu-24.04 (glibc $(ldd --version | head -1 | awk '{print $NF}')) |"
+            echo "| Toolchain | $(rustc --version) |"
+            echo "| \`$ARCHIVE\` SHA-256 | \`$(cut -d' ' -f1 "dist/$ARCHIVE.sha256")\` |"
+          } > release-notes.md
+          cat release-notes.md
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -56,5 +77,6 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             "dist/$ARCHIVE" "dist/$ARCHIVE.sha256" \
             --title "Hematite $VERSION" \
-            --prerelease \
-            --generate-notes
+            --notes-file release-notes.md \
+            --verify-tag \
+            --latest

@@ -197,7 +197,9 @@ Hematite uses **date versions**, `YYYY.MM.N`:
 **Cutting a release:**
 
 1. Make sure `main` is green and the version in `Cargo.toml` is the one you
-   want to release (for example `2026.12.1`).
+   want to release (for example `2026.12.1`). Write the release notes in
+   `docs/releases/<version>.md`: what the release can do, what's new, and
+   known limits. The release fails without this file.
 2. Tag that commit and push the tag:
    ```sh
    git tag -a v2026.12.1 -m "Hematite 2026.12.1"
@@ -205,12 +207,15 @@ Hematite uses **date versions**, `YYYY.MM.N`:
    ```
    The release workflow (`.github/workflows/release.yml`) checks the tag
    matches `Cargo.toml`, runs the tests, builds the binaries and publishes a
-   GitHub pre-release with an x86-64 Linux tarball and its SHA-256.
+   GitHub release with an x86-64 Linux tarball and its SHA-256. The notes
+   file is published with a build table appended: the exact commit, build
+   date, glibc baseline, Rust toolchain and checksum.
 3. Bump `Cargo.toml` to the **next** version (`2026.12.2`, or `2027.1.1` in
    a new month) and commit, so later builds read `2026.12.2-dev+…` (on their
    way to the next release) rather than looking older than the release.
 
-Releases are marked pre-release while Hematite is pre-alpha.
+The app labels itself pre-alpha until homebrew runs reliably. Releases are
+published as normal releases, and their notes say what works.
 
 ## Reporting compatibility
 
