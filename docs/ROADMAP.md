@@ -123,10 +123,9 @@ assumes real x86 hardware. Things to check:
 - **Speed:** translating our own Rust code (HLE, graphics translation) costs
   performance.
 
-**Stage 2: native ARM64 Hematite with an embedded translator** (after
-Direct3D 11 → Vulkan works, when host-side performance matters). Hematite is
-built for aarch64 and hands only *title* code to the translator (FEX's core
-library, FEXCore):
+**Stage 2: native ARM64 Hematite with embedded FEX** (after Direct3D 11 →
+Vulkan works, when host-side performance matters). Hematite is built for
+aarch64 and hands only *title* code to FEX's core library (FEXCore):
 
 - Calls from the title into the import table leave the translator and run our
   Rust code natively, so graphics, the CRT and the kernel run at full speed.
@@ -135,8 +134,37 @@ library, FEXCore):
   - a calling-convention bridge from the emulated x64 register state to our
     functions and back;
   - translator state per guest thread, with GS set in the emulated context;
-  - probably patches against FEXCore, which isn't a stable embedding API.
+  - whatever FEXCore needs to be embeddable this way.
 - Planned as `--features arm64-fex`, with x86-64 staying the default build.
+
+**Why FEX rather than Box64 for stage 2:** FEXCore is already a separate
+library, and FEX is the translator Asahi Linux and Wine's ARM work build on.
+Box64 is designed as a standalone program. It stays a supported way to run the
+whole x86-64 build in stage 1, and it's especially fast on low-end devices
+like the Pi.
+
+**How we carry FEX (no hard fork):**
+
+- FEX is a **git submodule pinned to an upstream commit** (planned
+  `third_party/fex`).
+- Our changes live as a **small patch series** (planned `patches/fex/*.patch`),
+  applied at build time on top of the pinned commit.
+- Patches that make sense upstream are **sent to FEX**, so the series shrinks
+  over time.
+- The pin is **bumped deliberately**, every few weeks or when we need a fix,
+  and only with the test suite passing on ARM.
+
+This gives us a build we control without re-merging FEX's constant upstream
+changes. If we ever need something upstream won't accept, the patch series
+already is our fork.
+
+**Distribution:** prebuilt releases from GitHub Actions for **x86-64 and
+ARM64**. GitHub offers native ARM64 runners for public repositories, so
+nothing needs cross-compiling. Packaging: a tarball first, then Flatpak and/or
+AppImage. FEX and Box64 are MIT-licensed, so their notices ship alongside
+Hematite's GPL license. The ARM64 build must handle 16 KB-page kernels
+(Asahi): it either detects them and launches through muvm, or the loader
+supports 16 KB pages directly.
 
 **Keeping the door open now:** every call from a title into Hematite goes
 through the import table or trap stubs, which is exactly the boundary Stage 2
