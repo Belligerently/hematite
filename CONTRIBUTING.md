@@ -76,9 +76,13 @@ Before opening a pull request:
 
 ```sh
 cargo fmt --all
-cargo clippy --all-targets    # if installed; fix new warnings
+cargo clippy --all-targets
 cargo test
 ```
+
+CI (`.github/workflows/ci.yml`) runs the same checks on every push and pull
+request, on Ubuntu 24.04 with mingw-w64. Warnings are errors there
+(`RUSTFLAGS=-D warnings`), so fix clippy warnings rather than ignoring them.
 
 ## Project layout
 

@@ -1,5 +1,7 @@
 # Hematite
 
+[![CI](https://github.com/Belligerently/hematite/actions/workflows/ci.yml/badge.svg)](https://github.com/Belligerently/hematite/actions/workflows/ci.yml)
+
 A Linux-native, open-source Xbox One runtime, written in Rust.
 
 > **Early development.** Hematite runs small homebrew test programs (C runtime,
