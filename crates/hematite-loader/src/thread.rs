@@ -34,10 +34,65 @@ struct Process {
     peb: usize,
     image_base: usize,
     default_stack: usize,
-    tls: Option<TlsTemplate>,
 }
 
 static PROCESS: OnceLock<Process> = OnceLock::new();
+
+/// TLS templates of every loaded module; a module's slot in the TEB's TLS
+/// array is its index here (written to its `_tls_index`).
+static TLS_MODULES: std::sync::Mutex<Vec<(usize, TlsTemplate)>> = std::sync::Mutex::new(Vec::new());
+const TLS_ARRAY_SLOTS: usize = 64;
+
+thread_local! {
+    /// This thread's TLS array (what gs:[0x58] points at).
+    static TLS_ARRAY: Cell<*mut u64> = const { Cell::new(std::ptr::null_mut()) };
+}
+
+/// Record a module's TLS template; returns its slot.
+pub(crate) fn register_tls(base: usize, template: TlsTemplate) -> u32 {
+    let mut m = TLS_MODULES.lock().unwrap_or_else(|e| e.into_inner());
+    m.push((base, template));
+    (m.len() - 1) as u32
+}
+
+fn new_block(t: &TlsTemplate) -> u64 {
+    let mut block = t.data.clone();
+    block.resize(t.data.len() + t.zero_fill, 0);
+    Box::leak(block.into_boxed_slice()).as_mut_ptr() as u64
+}
+
+/// Give the current thread a TLS block for a module loaded after it started.
+pub(crate) fn attach_module_tls(base: usize) {
+    let array = TLS_ARRAY.with(|a| a.get());
+    if array.is_null() {
+        return;
+    }
+    let m = TLS_MODULES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((slot, (_, t))) = m.iter().enumerate().find(|(_, (b, _))| *b == base) {
+        if slot < TLS_ARRAY_SLOTS {
+            unsafe {
+                if *array.add(slot) == 0 {
+                    *array.add(slot) = new_block(t);
+                }
+            }
+        }
+    }
+}
+
+/// Run a module's TLS callbacks with `reason`.
+pub(crate) fn run_tls_callbacks(base: usize, reason: u32) {
+    let callbacks: Vec<usize> = TLS_MODULES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|(b, _)| *b == base)
+        .map(|(_, t)| t.callbacks.clone())
+        .unwrap_or_default();
+    for cb in callbacks {
+        let f: extern "win64" fn(usize, u32, usize) = unsafe { std::mem::transmute(cb) };
+        f(base, reason, 0);
+    }
+}
 
 /// Host state saved when a guest thread starts, so `ExitThread` can leave
 /// guest code from any depth and return to the Rust side of the thread.
@@ -158,25 +213,27 @@ fn enter_guest(p: &Process, stack: usize, reason: u32) -> Result<(), LoadError> 
         put(teb, TEB_PEB, p.peb as u64);
     }
 
-    if let Some(t) = &p.tls {
-        // Slot 0 of the TLS array holds this module's per-thread block.
-        let mut block = t.data.clone();
-        block.resize(t.data.len() + t.zero_fill, 0);
-        let block = Box::leak(block.into_boxed_slice()).as_mut_ptr();
-        let array = Box::leak(vec![0u64; 64].into_boxed_slice());
-        array[0] = block as u64;
-        unsafe { put(teb, TEB_TLS_POINTER, array.as_ptr() as u64) };
+    // One per-thread block for every module with TLS, in its slot.
+    let array = Box::leak(vec![0u64; TLS_ARRAY_SLOTS].into_boxed_slice());
+    for (slot, (_, t)) in TLS_MODULES.lock().unwrap_or_else(|e| e.into_inner()).iter().enumerate() {
+        if slot < TLS_ARRAY_SLOTS {
+            array[slot] = new_block(t);
+        }
     }
+    unsafe { put(teb, TEB_TLS_POINTER, array.as_ptr() as u64) };
+    TLS_ARRAY.with(|a| a.set(array.as_mut_ptr()));
 
     if unsafe { sys::syscall(sys::SYS_ARCH_PRCTL, sys::ARCH_SET_GS, teb as usize) } != 0 {
         return Err(LoadError::Map("arch_prctl(ARCH_SET_GS) failed".into()));
     }
 
-    if let Some(t) = &p.tls {
-        for &cb in &t.callbacks {
-            let f: extern "win64" fn(usize, u32, usize) = unsafe { std::mem::transmute(cb) };
-            f(p.image_base, reason, 0);
-        }
+    if reason == DLL_PROCESS_ATTACH {
+        // DLLs (in dependency order), then the program's own TLS callbacks.
+        crate::dll::run_pending_inits(true);
+        run_tls_callbacks(p.image_base, reason);
+    } else {
+        run_tls_callbacks(p.image_base, reason);
+        crate::dll::thread_attach();
     }
     Ok(())
 }
@@ -186,14 +243,10 @@ fn enter_guest(p: &Process, stack: usize, reason: u32) -> Result<(), LoadError> 
 pub fn run(image: &Image) -> Result<u32, LoadError> {
     let peb = sys::map_anon(0, PEB_SIZE, false).ok_or_else(|| LoadError::Map("PEB".into()))?;
     unsafe { put(peb, PEB_IMAGE_BASE, image.base as u64) };
-    if let Some(t) = &image.tls {
-        unsafe { (t.index_addr as *mut u32).write_unaligned(0) };
-    }
     let process = Process {
         peb: peb as usize,
         image_base: image.base,
         default_stack: (image.stack_reserve as usize).clamp(MIN_STACK, MAX_STACK),
-        tls: image.tls.clone(),
     };
     if PROCESS.set(process).is_err() {
         return Err(LoadError::Map("a guest process is already running".into()));

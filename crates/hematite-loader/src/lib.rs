@@ -6,6 +6,7 @@
 //! implementations (see `hematite-kernel`), and its entry point called directly on
 //! a thread whose GS segment points at a Windows-style TEB.
 
+mod dll;
 mod modules;
 mod sys;
 mod thread;
@@ -15,6 +16,10 @@ use std::fmt;
 
 use hematite_pe::{ImportName, PeFile, RelocKind};
 
+pub use dll::{
+    configure_dlls, default_search_dirs, disable_thread_calls, dll_export, dll_handle, dll_path, load_library,
+    DllConfig,
+};
 pub use modules::{module_containing, Module};
 pub use thread::{exit_guest_thread, image_base, run, spawn_guest_thread};
 
@@ -82,7 +87,19 @@ impl Image {
     }
 }
 
+/// Map, relocate and link the main image. Imports the host doesn't
+/// implement are looked up in guest DLLs (see [`configure_dlls`]).
 pub fn load(pe: &PeFile, resolve: Resolver) -> Result<Image, LoadError> {
+    load_image(pe, resolve, None)
+}
+
+/// Shared mapper for the main image and guest DLLs. `on_mapped` runs once the
+/// image is at its final address, before its imports are linked.
+pub(crate) fn load_image(
+    pe: &PeFile,
+    resolve: Resolver,
+    on_mapped: Option<&dyn Fn(usize)>,
+) -> Result<Image, LoadError> {
     let opt = &pe.optional;
     let size = page_up(opt.size_of_image as usize);
     if size == 0 {
@@ -156,6 +173,19 @@ pub fn load(pe: &PeFile, resolve: Resolver) -> Result<Image, LoadError> {
         }
     }
 
+    // Register the image (for exception lookup) before linking, so a DLL that
+    // imports from one that imports it back doesn't recurse forever.
+    let pdata = pe.directory(hematite_pe::dir::EXCEPTION);
+    modules::register(Module {
+        base,
+        size,
+        pdata_rva: pdata.rva,
+        pdata_size: pdata.size,
+    });
+    if let Some(f) = on_mapped {
+        f(base);
+    }
+
     // Imports: fill every IAT slot, trapping the ones we don't implement.
     let mut unresolved = Vec::new();
     let mut fills = Vec::new();
@@ -165,7 +195,7 @@ pub fn load(pe: &PeFile, resolve: Resolver) -> Result<Image, LoadError> {
             if at + 8 > size {
                 return Err(LoadError::Layout(format!("IAT slot {:#x} outside image", sym.iat_rva)));
             }
-            match resolve(&dll.dll, &sym.name) {
+            match resolve(&dll.dll, &sym.name).or_else(|| dll::resolve_guest(&dll.dll, &sym.name)) {
                 Some(addr) => fills.push((at, Ok(addr))),
                 None => {
                     fills.push((at, Err(unresolved.len())));
@@ -204,24 +234,22 @@ pub fn load(pe: &PeFile, resolve: Resolver) -> Result<Image, LoadError> {
                     p += 8;
                 }
             }
-            Some(TlsTemplate {
+            let template = TlsTemplate {
                 data,
                 zero_fill: t.zero_fill_size as usize,
                 index_addr: rebase(t.index_address),
                 callbacks,
-            })
+            };
+            // Each module with TLS gets its own slot in the TEB's TLS array.
+            let slot = thread::register_tls(base, template.clone());
+            if in_image(template.index_addr + 4) {
+                unsafe { (template.index_addr as *mut u32).write_unaligned(slot) };
+            }
+            Some(template)
         }
     };
 
     protect(pe, base, size);
-
-    let pdata = pe.directory(hematite_pe::dir::EXCEPTION);
-    modules::register(Module {
-        base,
-        size,
-        pdata_rva: pdata.rva,
-        pdata_size: pdata.size,
-    });
 
     Ok(Image {
         base,

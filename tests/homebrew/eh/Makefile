@@ -2,7 +2,7 @@
 MINGW_CC  ?= x86_64-w64-mingw32-gcc
 MINGW_CXX ?= x86_64-w64-mingw32-g++
 OUT       := build
-# Static runtime: Hematite doesn't load DLLs shipped next to a title yet.
+# Static runtime, so the test needs no libstdc++/winpthread DLLs next to it.
 LDFLAGS   := -static -static-libgcc -static-libstdc++
 
 all: $(OUT)/eh.exe $(OUT)/unhandled.exe

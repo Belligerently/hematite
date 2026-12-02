@@ -18,6 +18,10 @@ fn eh_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/homebrew/eh")
 }
 
+fn dll_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/homebrew/dll")
+}
+
 /// Build once per test binary; parallel `make` runs would race on dlltool's temp files.
 fn build_titles() -> Option<PathBuf> {
     static BUILT: OnceLock<Option<PathBuf>> = OnceLock::new();
@@ -34,7 +38,7 @@ fn build_titles_uncached() -> Option<PathBuf> {
             .output()
             .is_ok_and(|o| o.status.success())
     };
-    let ok = make(&dir) && make(&crt_dir()) && make(&eh_dir());
+    let ok = make(&dir) && make(&crt_dir()) && make(&eh_dir()) && make(&dll_dir());
     if !ok {
         eprintln!("skipping: could not build homebrew titles (is mingw-w64 installed?)");
         return None;
@@ -163,4 +167,24 @@ fn unhandled_exception_reaches_filter_and_sets_exit_code() {
     // Windows uses the exception code as the exit status; Linux keeps its low byte.
     assert_eq!(out.status.code(), Some(0x34));
     assert!(!stdout.contains("should not get here"));
+}
+
+#[test]
+fn guest_dlls_load_link_and_initialize() {
+    let Some(_) = build_titles() else { return };
+    let exe = dll_dir().join("build/main.exe");
+    for force in ["0", "1"] {
+        let out = hematite()
+            .arg("run")
+            .arg(&exe)
+            .env("HEMATITE_FORCE_RELOCATE", force)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.contains("all checks passed"),
+            "force={force}\n{stdout}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
 }

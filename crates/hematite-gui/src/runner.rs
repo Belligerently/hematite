@@ -213,6 +213,7 @@ pub fn guest_main(title_path: PathBuf) -> std::process::ExitCode {
         let pe = hematite_pe::PeFile::parse(&data).map_err(|e| e.to_string())?;
         let abs = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
         hematite_kernel::set_args(vec![format!("C:{}", abs.display()).replace('/', "\\")]);
+        hematite_kernel::enable_guest_dlls(&path);
         let image = hematite_loader::load(&pe, &hematite_kernel::resolve_import).map_err(|e| e.to_string())?;
         eprintln!(
             "hematite: loaded at {:#x}{} ({} unimplemented imports)",

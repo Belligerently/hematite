@@ -37,6 +37,7 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
         LoadLibraryExW,
         LoadPackagedLibrary,
         FreeLibrary,
+        DisableThreadLibraryCalls,
         GetModuleFileNameA,
         GetModuleFileNameW,
         VirtualQuery,
@@ -83,7 +84,7 @@ static MODULES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 fn module_handle(dll: &str) -> Option<usize> {
     let family = crate::dll_family(dll);
-    if family != "kernel" && family != "crt" {
+    if !matches!(family.as_str(), "kernel" | "crt" | "vccorlib" | "msvcp") {
         return None;
     }
     let mut m = MODULES.lock().unwrap_or_else(|e| e.into_inner());
@@ -108,11 +109,26 @@ fn module_name(h: usize) -> Option<String> {
 fn get_module(name: Option<String>) -> usize {
     match name {
         None => hematite_loader::image_base().unwrap_or(0),
-        Some(n) => module_handle(&n).unwrap_or_else(|| {
-            set_error(ERROR_MOD_NOT_FOUND);
-            0
-        }),
+        Some(n) => module_handle(&n)
+            .or_else(|| hematite_loader::dll_handle(&n))
+            .unwrap_or_else(|| {
+                set_error(ERROR_MOD_NOT_FOUND);
+                0
+            }),
     }
+}
+
+/// LoadLibrary: host DLLs get their fake handle; anything else is a guest
+/// DLL mapped (and initialized) from the title's folder.
+fn load_module(name: String) -> usize {
+    if let Some(h) = module_handle(&name) {
+        return h;
+    }
+    if let Some(h) = hematite_loader::load_library(&name) {
+        return h;
+    }
+    set_error(ERROR_MOD_NOT_FOUND);
+    0
 }
 
 unsafe extern "win64" fn GetModuleHandleA(name: *const c_char) -> usize {
@@ -129,34 +145,48 @@ unsafe extern "win64" fn GetModuleHandleExW(_flags: u32, name: *const u16, out: 
     BOOL::from(h != 0)
 }
 unsafe extern "win64" fn LoadLibraryA(name: *const c_char) -> usize {
-    GetModuleHandleA(name)
+    if name.is_null() {
+        return 0;
+    }
+    load_module(cstr(name).into_owned())
 }
 unsafe extern "win64" fn LoadLibraryW(name: *const u16) -> usize {
-    GetModuleHandleW(name)
+    if name.is_null() {
+        return 0;
+    }
+    load_module(wstr(name))
 }
 unsafe extern "win64" fn LoadLibraryExA(name: *const c_char, _f: usize, _flags: u32) -> usize {
-    GetModuleHandleA(name)
+    LoadLibraryA(name)
 }
 unsafe extern "win64" fn LoadLibraryExW(name: *const u16, _f: usize, _flags: u32) -> usize {
-    GetModuleHandleW(name)
+    LoadLibraryW(name)
 }
 unsafe extern "win64" fn LoadPackagedLibrary(name: *const u16, _reserved: u32) -> usize {
-    GetModuleHandleW(name)
+    LoadLibraryW(name)
+}
+extern "win64" fn DisableThreadLibraryCalls(h: usize) -> BOOL {
+    // Host modules never get thread notifications anyway.
+    hematite_loader::disable_thread_calls(h);
+    TRUE
 }
 extern "win64" fn FreeLibrary(_h: usize) -> BOOL {
     TRUE
 }
 
 unsafe extern "win64" fn GetProcAddress(h: usize, name: *const c_char) -> usize {
-    let Some(dll) = module_name(h) else {
-        set_error(ERROR_PROC_NOT_FOUND);
-        return 0;
-    };
     // Ordinal lookups pass a small integer instead of a string.
-    let found = if (name as usize) < 0x10000 {
-        crate::resolve_ordinal(&dll, name as u16)
+    let sym = if (name as usize) < 0x10000 {
+        hematite_pe::ImportName::Ordinal(name as u16)
     } else {
-        crate::resolve(&dll, &cstr(name))
+        hematite_pe::ImportName::Name {
+            hint: 0,
+            name: cstr(name).into_owned(),
+        }
+    };
+    let found = match module_name(h) {
+        Some(dll) => crate::resolve_import(&dll, &sym),
+        None => hematite_loader::dll_export(h, &sym),
     };
     found.unwrap_or_else(|| {
         set_error(ERROR_PROC_NOT_FOUND);
@@ -171,12 +201,26 @@ fn exe_path() -> String {
         .unwrap_or_else(|| "title.exe".into())
 }
 
-unsafe extern "win64" fn GetModuleFileNameA(_h: usize, buf: *mut u8, size: u32) -> u32 {
-    let s = exe_path();
+/// The file a module handle came from (the program itself for 0 / unknown).
+fn module_path(h: usize) -> String {
+    if h != 0 {
+        if let Some(p) = hematite_loader::dll_path(h) {
+            let abs = std::fs::canonicalize(&p).unwrap_or(p);
+            return format!("C:{}", abs.display()).replace('/', "\\");
+        }
+        if let Some(n) = module_name(h) {
+            return format!("C:\\Windows\\System32\\{n}");
+        }
+    }
+    exe_path()
+}
+
+unsafe extern "win64" fn GetModuleFileNameA(h: usize, buf: *mut u8, size: u32) -> u32 {
+    let s = module_path(h);
     copy_out_narrow(s.as_bytes(), buf, size)
 }
-unsafe extern "win64" fn GetModuleFileNameW(_h: usize, buf: *mut u16, size: u32) -> u32 {
-    let s: Vec<u16> = exe_path().encode_utf16().collect();
+unsafe extern "win64" fn GetModuleFileNameW(h: usize, buf: *mut u16, size: u32) -> u32 {
+    let s: Vec<u16> = module_path(h).encode_utf16().collect();
     copy_out_wide(&s, buf, size)
 }
 

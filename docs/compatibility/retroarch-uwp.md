@@ -19,6 +19,7 @@ distributed by the libretro project. Hematite never redistributes it.
 | First inspection | 149 / 463 (32%) | `InitializeSListHead`, during CRT startup |
 | After the startup-gap pass | 204 / 463 (44%) | `vccorlib140_app!Platform::Details::InitializeData`: CRT startup completes and RetroArch's own C++/CX entry point runs |
 | After HSTRING, WinRT basics and `std::mutex` | 228 / 463 (49%) | `vccorlib140_app!Platform::Details::Heap::Allocate`: the allocator behind C++/CX `ref new` |
+| After guest DLL loading | 311 / 463 (67%) | Same. The shipped ANGLE DLLs (`libEGL`, `libGLESv2`) now load, link to the main image and run their `DllMain`. Their own imports are mostly D3D11/DXGI (140 missing in `libGLESv2`), which only matter once they're called. |
 
 Next: the C++/CX object runtime (`Heap::Allocate`, activation, ref counting),
 then MSVC C++ exceptions.
@@ -28,7 +29,7 @@ then MSVC C++ exceptions.
 | Area | Missing | Notes |
 |---|---:|---|
 | `MSVCP140_APP` (C++ standard library) | 81 → 72 | iostreams, `std::` helpers and the Concurrency task runtime (PPL). Done: the C threading layer (`_Mtx_*`, `_Cnd_*`) and `_To_wide`. Left: C++ class members. Microsoft's STL is open source (Apache-2.0 WITH LLVM-exception), which documents behavior. |
-| `libGLESv2` / `libEGL` (ANGLE) | 83 | Shipped *inside* the package: ANGLE translates GL ES to Direct3D 11. Two options: load the shipped DLLs (requires D3D11), or implement EGL/GLES natively on the host's GL. The second is a big shortcut for RetroArch's GL drivers. |
+| `libGLESv2` / `libEGL` (ANGLE) | ~~83~~ 0 | Shipped *inside* the package and now loaded from it. ANGLE translates GL ES to Direct3D 11, so running it needs D3D11. The alternative, implementing EGL/GLES natively on the host's GL, remains a big shortcut for RetroArch's GL drivers. |
 | `vccorlib140_app` (C++/CX runtime) | 34 → 32 | WinRT object model support for C++/CX code: ref counting, `Platform::String`, activation. Done: `InitializeData`, `GetCmdArguments`. |
 | `WS2_32` (sockets) | 25 | Maps closely onto Linux sockets (netplay, updater). |
 | WinRT core (`api-ms-win-core-winrt*`, COM) | 15 → 1 | Done: `HSTRING` functions, `RoInitialize`, error reporting, `CoTaskMem*`. Left: `CoCreateFreeThreadedMarshaler`. |

@@ -138,6 +138,7 @@ fn run(path: &Path) -> Res<u8> {
         return Err("cannot run a DLL directly".into());
     }
     hematite_kernel::set_args(vec![guest_path(&exe)]);
+    hematite_kernel::enable_guest_dlls(&exe);
     let image = hematite_loader::load(&pe, &resolve)?;
     eprintln!(
         "hematite: loaded {} at {:#x}{} ({} unimplemented imports)",

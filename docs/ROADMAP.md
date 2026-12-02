@@ -21,6 +21,10 @@ public APIs. Supporting it also builds most of what retail games need.
 - **PE loader:** mapping, relocation (including forced relocation for
   testing), import linking, delay-load imports, TLS templates and callbacks,
   section protections.
+- **Guest DLLs:** libraries shipped with a title load from its folder, at
+  start-up or through `LoadLibrary`, with ordinals, forwarders, `DllMain`,
+  per-module TLS and thread attach. System and Microsoft runtime DLL names
+  always go to the host.
 - **Missing-import traps:** titles run until they call something
   unimplemented, then report it by name.
 - **Guest threads:** a TEB per thread through GS, the PEB, and
@@ -94,8 +98,9 @@ is available.
    basics, `std::` helpers, and the Concurrency/PPL task runtime that C++/CX
    async code needs.
 4. **Package DLLs and a virtual file system.**
-   - Load third-party DLLs shipped inside the package (SDL2, zlib, emulator
-     cores...) through the same loader, with module handles and exports.
+   - ~~Load third-party DLLs shipped inside the package (SDL2, zlib, emulator
+     cores...) through the same loader, with module handles and exports.~~
+     Done: load-time and `LoadLibrary` loading, forwarders, `DllMain`, TLS.
      Microsoft runtime DLLs bundled in packages are never loaded; our own
      implementations answer for those names.
    - Map the package folder (read-only), local app data, temp and `C:` onto

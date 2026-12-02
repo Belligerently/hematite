@@ -70,7 +70,8 @@ shows exactly what each title needs and what's still missing.
 | Retail games | 🔬 Research |
 
 Real-world progress is tracked per title. RetroArch's UWP build currently
-gets through C++/CX startup, with 228 of its 463 imports implemented (see
+gets through C++/CX startup, with 311 of its 463 imports linked: 228 to
+Hematite and 83 to the ANGLE DLLs it ships (see
 [docs/compatibility/retroarch-uwp.md](docs/compatibility/retroarch-uwp.md)).
 
 ## Getting Hematite

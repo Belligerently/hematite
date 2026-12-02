@@ -74,6 +74,7 @@ them through Hematite:
 | `crt/sys.exe` | Startup-time kernel/CRT: condition variables, InitOnce, SLists, FindFirstFile, file mappings, time, sscanf, strtok, strftime |
 | `eh/eh.exe` | C++ exceptions through Windows SEH: unwinding, destructors, rethrow, threads |
 | `eh/unhandled.exe` | Unhandled exceptions reach the filter and set the exit code |
+| `dll/main.exe` | Guest DLLs: imported functions and data, ordinals, forwarders, `DllMain`, thread attach, `LoadLibrary`/`GetProcAddress`, C++ exceptions thrown from a DLL |
 
 Test programs print `ok`/`FAIL` lines and end with `all checks passed`. Run
 one by hand with `make -C tests/homebrew/crt` and then

@@ -1,0 +1,8 @@
+LIBRARY core.dll
+EXPORTS
+    core_add
+    core_counter DATA
+    core_attach_count
+    core_thread_attach_count
+    core_secret @42 NONAME
+    core_mul = helper.helper_mul

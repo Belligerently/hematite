@@ -78,7 +78,8 @@ TLS template, image base) lives in a `OnceLock` in `hematite-loader`.
      relocations or is marked `DYNAMIC_BASE` without `RELOCS_STRIPPED`.
    - Copy headers and section data.
    - Apply `DIR64`/`HIGHLOW` relocations if the image moved.
-   - For every import, ask the resolver for a host address. Imports with no
+   - For every import, ask the resolver for a host address. If the host has
+     none and the DLL is a guest DLL, load it (see below). Imports with no
      implementation get a **trap stub** (see below).
    - Capture the TLS template and callbacks.
    - Apply per-section page protections. Images whose section alignment is
@@ -102,6 +103,34 @@ The handler prints `guest called unimplemented import dll!Name` and exits
 with code 70. The GUI turns these lines into the "missing functions" callouts
 and records them in play history. This report is the project's main
 to-do list.
+
+### Guest DLLs
+
+Titles ship their own libraries: RetroArch carries ANGLE (`libEGL`,
+`libGLESv2`), and its emulator cores are DLLs too. `hematite-loader`'s
+`dll.rs` maps them with the same code as the main image.
+
+- **Which names load from disk.** `hematite_kernel::is_host_dll` claims
+  every DLL the host implements or stands in for: kernel, C runtime,
+  `vccorlib`, `msvcp`, and system or Microsoft names (`d3d*`, `dxgi`,
+  `xaudio*`, `ws2_32`, `api-ms-*`...). Those are never loaded from a
+  package, even when one bundles a copy. Every other name is looked up,
+  case-insensitively, in the executable's folder.
+- **Linking.** Exports by name and ordinal, including forwarders
+  (`core_mul = helper.helper_mul`), resolved recursively. A DLL is
+  registered right after it's mapped and before its imports are linked, so
+  import cycles terminate.
+- **Initialization.** Freshly mapped DLLs queue up in dependency order. On
+  the guest main thread, before the program's entry point, each one gets
+  its TLS block, its TLS callbacks and `DllMain(DLL_PROCESS_ATTACH)`, with
+  `lpReserved` set for load-time DLLs. New threads get `DLL_THREAD_ATTACH`
+  unless the DLL called `DisableThreadLibraryCalls`.
+- **Run-time loading.** `LoadLibrary*`/`LoadPackagedLibrary` map and
+  initialize on the calling thread; `GetModuleHandle`, `GetProcAddress`
+  and `GetModuleFileName` work on guest DLL handles. `FreeLibrary` never
+  unmaps.
+- **TLS.** Each module with a TLS directory gets its own slot in the TEB's
+  TLS array, written to its `_tls_index`; the main image is slot 0.
 
 ## Guest threads and the TEB
 
@@ -279,6 +308,7 @@ title runs, it can do anything your user account can.
 - SEH epilogue detection is missing, which only matters for asynchronous
   exceptions. `longjmp` doesn't run unwind handlers.
 - No graphics, audio, input, WinRT or UWP app model yet.
-- Only one loaded image: DLLs shipped inside a package aren't loaded yet.
+- Guest DLLs are never unloaded, and there's no `DLL_PROCESS_DETACH` or
+  `DLL_THREAD_DETACH` yet.
 - Code-page conversion handles UTF-8 and Latin-1 only.
 - The guest environment block is empty.

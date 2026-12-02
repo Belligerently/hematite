@@ -56,6 +56,84 @@ pub fn dll_family(dll: &str) -> String {
     stem.to_string()
 }
 
+/// True for DLLs the host answers for: the families implemented here, plus
+/// system and Microsoft runtime DLLs. These are never loaded from a title's
+/// folder, even when a package bundles a copy (clean-room policy); anything
+/// else is a guest DLL the loader maps from disk.
+pub fn is_host_dll(dll: &str) -> bool {
+    let family = dll_family(dll);
+    if matches!(family.as_str(), "kernel" | "crt" | "vccorlib" | "msvcp") {
+        return true;
+    }
+    let f = family.as_str();
+    const SYSTEM: &[&str] = &[
+        "dxgi",
+        "user32",
+        "gdi32",
+        "ole32",
+        "oleaut32",
+        "combase",
+        "winmm",
+        "glu32",
+        "opengl32",
+        "shell32",
+        "advapi32",
+        "iphlpapi",
+        "ws2_32",
+        "wsock32",
+        "mswsock",
+        "dnsapi",
+        "bcrypt",
+        "crypt32",
+        "secur32",
+        "shlwapi",
+        "version",
+        "winhttp",
+        "wininet",
+        "dbghelp",
+        "dwmapi",
+        "imm32",
+        "comctl32",
+        "comdlg32",
+        "setupapi",
+        "hid",
+        "mfplat",
+        "mfreadwrite",
+        "mf",
+        "mmdevapi",
+        "avrt",
+        "dinput8",
+        "dsound",
+        "uxtheme",
+        "windowscodecs",
+        "dwrite",
+        "d2d1",
+        "concrt140",
+        "msvcr120",
+        "msvcp120",
+        "msvcr110",
+        "msvcp110",
+        "toolhelp",
+        "acs",
+    ];
+    SYSTEM.contains(&f)
+        || [
+            "d3d", "xaudio", "xinput", "x3daudio", "xapofx", "api-ms-", "ext-ms-", "xg", "xbox", "xsapi",
+        ]
+        .iter()
+        .any(|p| f.starts_with(p))
+}
+
+/// Let titles load the DLLs they ship (SDL2, zlib, emulator cores...) from
+/// the executable's folder. Call before `hematite_loader::load`.
+pub fn enable_guest_dlls(exe: &std::path::Path) {
+    hematite_loader::configure_dlls(hematite_loader::DllConfig {
+        resolve: resolve_import,
+        is_host_dll,
+        search_dirs: hematite_loader::default_search_dirs(exe),
+    });
+}
+
 /// Look up a host implementation for `dll!name`.
 pub fn resolve(dll: &str, name: &str) -> Option<ExportAddr> {
     match dll_family(dll).as_str() {
@@ -89,6 +167,11 @@ mod tests {
         assert_eq!(dll_family("KERNELX.dll"), "kernel");
         assert_eq!(dll_family("api-ms-win-core-synch-l1-2-0.dll"), "kernel");
         assert_eq!(dll_family("d3d11_x.dll"), "d3d11_x");
+        assert!(is_host_dll("VCRUNTIME140_APP.dll"));
+        assert!(is_host_dll("d3d11_x.dll"));
+        assert!(is_host_dll("api-ms-win-crt-heap-l1-1-0.dll"));
+        assert!(!is_host_dll("SDL2.dll"));
+        assert!(!is_host_dll("zlib1.dll"));
         assert!(resolve("kernelx.dll", "ExitProcess").is_some());
         assert!(resolve("kernelx.dll", "NoSuchThing").is_none());
     }
