@@ -458,7 +458,7 @@ impl HematiteApp {
         ui.add_space(18.0);
         ui.horizontal(|ui| {
             ui.add_space(6.0);
-            let (rect, _) = ui.allocate_exact_size(vec2(30.0, 34.0), Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
             w::paint_logo(ui.painter(), rect, p.accent);
             ui.add_space(2.0);
             ui.vertical(|ui| {
@@ -1892,7 +1892,7 @@ fn accent_preview(ui: &mut egui::Ui, p: &Palette) {
                 w::toggle(ui, &mut on);
                 w::chip(ui, "LIVE", p.accent_hover);
                 w::meter(ui, 120.0, 8.0, 0.66, p.accent);
-                let (r, _) = ui.allocate_exact_size(vec2(26.0, 28.0), Sense::hover());
+                let (r, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
                 w::paint_logo(ui.painter(), r, p.accent);
             });
         });

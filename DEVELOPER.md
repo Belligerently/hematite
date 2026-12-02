@@ -93,6 +93,7 @@ together and [docs/ROADMAP.md](docs/ROADMAP.md) for what's next.
 | `crates/hematite-cli` | `hematite` command and end-to-end tests |
 | `crates/hematite-gui` | Desktop app |
 | `build-support/version.rs` | Stamps the build version into the binaries |
+| `tools/` | Maintenance scripts (logo tracing) |
 | `tests/homebrew` | Windows test programs built from source with mingw |
 | `docs/compatibility` | Per-title findings (e.g. RetroArch) |
 | `docs/releases` | Release notes, one file per version |
@@ -188,6 +189,12 @@ XDG_CONFIG_HOME=/tmp/hm-shots HEMATITE_GUI_SCREENSHOT=shot.ppm \
   HEMATITE_GUI_PAGE=library target/release/hematite-gui
 magick shot.ppm -strip docs/images/screenshot-library-dark.png
 ```
+
+**The logo** is traced from flat-shaded artwork by `tools/trace_logo.py`
+(needs Pillow). It writes `docs/images/logo.svg` and PNGs, plus the GUI's
+`assets/logo-mask.png` (grayscale shading, tinted by the accent color at
+draw time) and `assets/logo-icon.png` (the window icon). The script header
+lists where each output goes.
 
 ## Code style
 

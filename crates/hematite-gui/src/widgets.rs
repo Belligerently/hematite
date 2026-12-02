@@ -201,74 +201,55 @@ pub fn icon(ui: &mut Ui, icon: Icon, size: f32, c: Color32) -> Response {
 
 // ------------------------------------------------------------------ logo
 
-/// Facets of the hematite crystal logo in unit coordinates, with a shade each.
-fn gem_facets() -> [([Pos2; 3], f32); 6] {
-    let top = pos2(0.5, 0.04);
-    let bottom = pos2(0.5, 0.96);
-    let l = pos2(0.08, 0.36);
-    let r = pos2(0.92, 0.36);
-    let ml = pos2(0.32, 0.36);
-    let mr = pos2(0.68, 0.36);
-    [
-        ([top, l, ml], 1.0),
-        ([top, ml, mr], 0.82),
-        ([top, mr, r], 0.66),
-        ([l, bottom, ml], 0.74),
-        ([ml, bottom, mr], 0.56),
-        ([mr, bottom, r], 0.42),
-    ]
+/// Grayscale shading of the logo (alpha = shape). Tinted with the accent at
+/// draw time, so the logo follows the chosen accent color.
+const LOGO_MASK: &[u8] = include_bytes!("../assets/logo-mask.png");
+/// Full-color logo for the window icon.
+const LOGO_ICON: &[u8] = include_bytes!("../assets/logo-icon.png");
+
+fn decode_png(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let (w, h) = img.dimensions();
+    Some((w, h, img.into_raw()))
 }
 
+/// The logo mask texture, uploaded once per context.
+fn logo_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let id = egui::Id::unique("hematite-logo-texture");
+    if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return Some(t);
+    }
+    let (w, h, rgba) = decode_png(LOGO_MASK)?;
+    let image = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+    let tex = ctx.load_texture("hematite-logo", image, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
+    Some(tex)
+}
+
+/// Draw the logo into `rect` (kept square and centered), tinted by `accent`.
 pub fn paint_logo(p: &egui::Painter, rect: Rect, accent: Color32) {
-    let map = |q: Pos2| pos2(rect.left() + q.x * rect.width(), rect.top() + q.y * rect.height());
-    for (tri, shade) in gem_facets() {
-        let c = scale(accent, shade);
-        p.add(Shape::convex_polygon(
-            tri.iter().map(|&q| map(q)).collect(),
-            c,
-            Stroke::new(0.6, c),
-        ));
-    }
+    let Some(tex) = logo_texture(p.ctx()) else { return };
+    let side = rect.width().min(rect.height());
+    let r = Rect::from_center_size(rect.center(), Vec2::splat(side));
+    // Brighten the accent so its strongest channel reaches the mask's
+    // highlights; with the default accent this matches the original artwork.
+    let peak = accent.r().max(accent.g()).max(accent.b()).max(1) as f32;
+    let k = 235.0 / peak;
+    let tint = Color32::from_rgb(
+        (accent.r() as f32 * k).min(255.0) as u8,
+        (accent.g() as f32 * k).min(255.0) as u8,
+        (accent.b() as f32 * k).min(255.0) as u8,
+    );
+    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    p.image(tex.id(), r, uv, tint);
 }
 
-/// Window icon: the same crystal, rasterised.
+/// Window icon: the full-color logo.
 pub fn app_icon() -> egui::IconData {
-    const N: usize = 128;
-    let mut rgba = vec![0u8; N * N * 4];
-    let accent = theme::DARK.accent;
-    for (tri, shade) in gem_facets() {
-        let c = scale(accent, shade);
-        for y in 0..N {
-            for x in 0..N {
-                let q = pos2((x as f32 + 0.5) / N as f32, (y as f32 + 0.5) / N as f32);
-                if in_triangle(q, tri) {
-                    let i = (y * N + x) * 4;
-                    rgba[i..i + 4].copy_from_slice(&[c.r(), c.g(), c.b(), 255]);
-                }
-            }
-        }
+    match decode_png(LOGO_ICON) {
+        Some((width, height, rgba)) => egui::IconData { rgba, width, height },
+        None => egui::IconData::default(),
     }
-    egui::IconData {
-        rgba,
-        width: N as u32,
-        height: N as u32,
-    }
-}
-
-fn in_triangle(q: Pos2, [a, b, c]: [Pos2; 3]) -> bool {
-    let cross = |o: Pos2, p1: Pos2, p2: Pos2| (p1.x - o.x) * (p2.y - o.y) - (p1.y - o.y) * (p2.x - o.x);
-    let (d1, d2, d3) = (cross(a, b, q), cross(b, c, q), cross(c, a, q));
-    let neg = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
-    let pos = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
-    !(neg && pos)
-}
-
-fn scale(c: Color32, k: f32) -> Color32 {
-    Color32::from_rgb(
-        (c.r() as f32 * k) as u8,
-        (c.g() as f32 * k) as u8,
-        (c.b() as f32 * k) as u8,
-    )
 }
 
 // ------------------------------------------------------------------ cover art
