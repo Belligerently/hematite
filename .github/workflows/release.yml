@@ -4,15 +4,25 @@ name: Release
 # a GitHub release with prebuilt binaries. The release text comes from
 # docs/releases/<version>.md, plus the commit, toolchain and checksum.
 # See DEVELOPER.md, "Versioning and releases".
+#
+# Other workflows can call it with an existing tag (see scheduled-release.yml):
+# tags pushed with the workflow token don't trigger `push` workflows.
 on:
   push:
     tags: ["v*"]
+  workflow_call:
+    inputs:
+      tag:
+        description: Existing tag to release, e.g. v2026.12.2
+        required: true
+        type: string
 
 permissions:
   contents: write
 
 env:
   CARGO_TERM_COLOR: always
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   linux-x86_64:
@@ -20,11 +30,13 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
       - name: Check the tag matches the workspace version
         run: |
           version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::Tag $TAG does not match Cargo.toml version $version"
             exit 1
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
@@ -32,10 +44,10 @@ jobs:
             echo "::error::Missing release notes: docs/releases/$version.md"
             exit 1
           fi
-      - name: Install mingw-w64 and zip (for the tests)
+      - name: Install mingw-w64, clang, lld and zip (for the tests)
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 zip
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 clang lld zip
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Test
@@ -67,7 +79,8 @@ jobs:
             echo
             echo "| | |"
             echo "|---|---|"
-            echo "| Commit | [\`${GITHUB_SHA:0:7}\`](https://github.com/$GITHUB_REPOSITORY/commit/$GITHUB_SHA) |"
+            sha=$(git rev-parse HEAD)
+            echo "| Commit | [\`${sha:0:7}\`](https://github.com/$GITHUB_REPOSITORY/commit/$sha) |"
             echo "| Built | $(date -u +%Y-%m-%d) on ubuntu-24.04 (glibc $(ldd --version | head -1 | awk '{print $NF}')) |"
             echo "| Toolchain | $(rustc --version) |"
             echo "| \`$ARCHIVE\` SHA-256 | \`$(cut -d' ' -f1 "dist/$ARCHIVE.sha256")\` |"
@@ -77,7 +90,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
+          gh release create "$TAG" \
             "dist/$ARCHIVE" "dist/$ARCHIVE.sha256" \
             --title "Hematite $VERSION" \
             --notes-file release-notes.md \

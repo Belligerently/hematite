@@ -1,0 +1,114 @@
+name: Scheduled release
+
+# One-off: publish 2026.12.2 at 08:00 US Eastern on 2026-12-02 (13:00 UTC).
+# GitHub may start scheduled runs some minutes late. Steps:
+#   1. check main's latest commit passed CI and Cargo.toml says RELEASE_VERSION;
+#   2. tag it v<version> and run release.yml on that tag;
+#   3. bump the workspace to NEXT_VERSION on main.
+# Run it by hand with "dry run" to check step 1 without releasing anything.
+# Delete this file (or retarget it) after the release.
+on:
+  schedule:
+    - cron: "0 13 2 12 *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only run the checks; don't tag, release or bump
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  actions: read
+
+env:
+  RELEASE_VERSION: "2026.12.2"
+  NEXT_VERSION: "2026.12.3"
+  RELEASE_YEAR: "2026"
+
+jobs:
+  tag:
+    name: Check main and tag the release
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      go: ${{ steps.check.outputs.go }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Checks
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$RELEASE_VERSION"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          # The cron line also matches December 2nd of later years.
+          if [ "$(date -u +%Y)" != "$RELEASE_YEAR" ]; then
+            echo "Not $RELEASE_YEAR; nothing to do."
+            echo "go=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "$tag already exists; nothing to do."
+            echo "go=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          if [ "$version" != "$RELEASE_VERSION" ]; then
+            echo "::error::Cargo.toml is at $version, expected $RELEASE_VERSION"
+            exit 1
+          fi
+          if [ ! -f "docs/releases/$version.md" ]; then
+            echo "::error::Missing release notes: docs/releases/$version.md"
+            exit 1
+          fi
+          sha=$(git rev-parse HEAD)
+          ci=$(gh run list --workflow ci.yml --commit "$sha" --limit 1 --json status,conclusion -q '.[0] | .status + "/" + (.conclusion // "")')
+          echo "main is at ${sha:0:7}; CI: ${ci:-no run}"
+          if [ "$ci" != "completed/success" ]; then
+            echo "::error::CI hasn't passed on main's latest commit (${ci:-no run}); not releasing"
+            exit 1
+          fi
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            echo "Dry run: checks passed; would tag ${sha:0:7} as $tag."
+            echo "go=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "go=true" >> "$GITHUB_OUTPUT"
+      - name: Tag
+        if: steps.check.outputs.go == 'true'
+        run: |
+          git tag "${{ steps.check.outputs.tag }}"
+          git push origin "${{ steps.check.outputs.tag }}"
+
+  release:
+    name: Release
+    needs: tag
+    if: needs.tag.outputs.go == 'true'
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
+    permissions:
+      contents: write
+
+  bump:
+    name: Bump to the next version
+    needs: release
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Bump Cargo.toml and Cargo.lock
+        run: |
+          sed -i "0,/^version = \"$RELEASE_VERSION\"/s//version = \"$NEXT_VERSION\"/" Cargo.toml
+          grep -m1 '^version = ' Cargo.toml
+          cargo update --workspace
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Start $NEXT_VERSION development"
+          git push origin HEAD:main
