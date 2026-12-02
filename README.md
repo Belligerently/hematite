@@ -16,8 +16,14 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/screenshot-library-dark.png" alt="Hematite's library with homebrew titles" width="49%">
-  <img src="docs/images/screenshot-title-page.png" alt="A title page showing compatibility and play history" width="49%">
+  <img src="docs/images/screenshot-retroarch-menu.png" alt="RetroArch's Xbox UWP build showing its main menu, running on Linux under Hematite" width="80%">
+  <br>
+  <sub>RetroArch's Xbox/UWP build running on Linux: its own window, menu, keyboard, gamepads and sound, all through Hematite.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/images/screenshot-library-dark.png" alt="Hematite's library with Hello Homebrew and RetroArch" width="49%">
+  <img src="docs/images/screenshot-title-page.png" alt="RetroArch's title page: compatibility, play history and title settings" width="49%">
 </p>
 
 ---
@@ -25,7 +31,8 @@
 Hematite runs Xbox One homebrew natively on Linux. The Xbox One's CPU is an
 ordinary x86-64 chip, so instead of emulating a CPU, Hematite loads a title
 straight into a Linux process and re-implements the system libraries it calls
-(the kernel, the C and C++ runtimes, WinRT and soon Direct3D) in Rust.
+(the kernel, the C and C++ runtimes, WinRT, the UWP app model, audio, input
+and networking, and soon Direct3D) in Rust.
 
 It's built Linux-first and open source from day one, with a desktop app that
 shows exactly what each title needs and what's still missing.
@@ -102,7 +109,9 @@ toolchain.
 
 1. Open Hematite and click **Add folder**, or drop a folder, an `.appx` or an
    `.exe` onto the window.
-2. Pick a title to see its compatibility and the functions it uses.
+2. Pick a title to see its compatibility and the functions it uses. Its
+   **Title settings** let you run it as an Xbox One or a Windows PC, or mute
+   it.
 3. Press **Play**. Output and any missing functions appear in the **Console**.
 
 <p align="center">

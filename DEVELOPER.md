@@ -186,6 +186,11 @@ a plausible success value and leave a comment explaining why.
 |---|---|
 | `HEMATITE_FORCE_RELOCATE=1` | Load the image away from its preferred base, to exercise relocation |
 | `HEMATITE_TRACE_SEH=1` | Trace exception dispatch and unwinding frame by frame |
+| `HEMATITE_TRACE_WINRT=1` | Log WinRT activations, `QueryInterface` calls, `RunAsync` and async completions |
+| `HEMATITE_DEVICE_FAMILY=Windows.Desktop` | Tell the title it runs on a Windows PC (default: Xbox); `run --desktop` and the title settings set it |
+| `HEMATITE_AUDIO=off` | Mix audio silently (no audio server needed); `run --mute` sets it |
+| `HEMATITE_SCREENSHOT=frame.ppm` | Save a GL title's frame 3 s after its first (`HEMATITE_SCREENSHOT_MS` to change), and print the frame rate |
+| `HEMATITE_INPUT="2500:Down,3000:Enter"` | Play key presses, in milliseconds after the window opens |
 | `HEMATITE_GUI_SCREENSHOT=out.ppm` | Render a GUI page, save a screenshot and exit |
 | `HEMATITE_GUI_PAGE=library\|title\|console\|settings` | Page for the screenshot |
 | `HEMATITE_GUI_SELECT=<name>` | Select the first title whose name contains this |
@@ -203,14 +208,20 @@ x86_64-w64-mingw32-addr2line -f -C -e title.exe 0x<address>
 `guest called unimplemented import dll!Name` and exits with code 70. The GUI
 shows these on the title page and in the console.
 
-**README screenshots** are made with the screenshot variables above, using
-only the test programs (never copyrighted artwork), for example:
+**README screenshots** are made with the screenshot variables above, from a
+throwaway config whose library holds only the test packages and open-source
+homebrew (Hello Homebrew and RetroArch, GPL-3.0); never commercial games or
+their artwork. Run them inside gamescope for a fixed window size whatever
+your window manager does:
 
 ```sh
-XDG_CONFIG_HOME=/tmp/hm-shots HEMATITE_GUI_SCREENSHOT=shot.ppm \
-  HEMATITE_GUI_PAGE=library target/release/hematite-gui
+gamescope -W 1280 -H 800 -w 1280 -h 800 -- env XDG_CONFIG_HOME=/tmp/hm-shots \
+  HEMATITE_GUI_SCREENSHOT=shot.ppm HEMATITE_GUI_PAGE=library target/release/hematite-gui
 magick shot.ppm -strip docs/images/screenshot-library-dark.png
 ```
+
+The RetroArch menu shot uses `HEMATITE_SCREENSHOT` (a title's own frame) the
+same way, at 1280x720 with `hematite run --desktop`.
 
 **The logo** lives in `docs/images/logo.svg`: a circle split into four pieces
 by a perfectly symmetric H, built from circle arcs and smooth curves. It was
