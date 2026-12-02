@@ -3,7 +3,7 @@ name: Release
 # Push a tag named after the workspace version (e.g. v2026.12.1) to publish
 # a GitHub release with prebuilt binaries. The release text comes from
 # docs/releases/<version>.md, plus the commit, toolchain and checksum.
-# See CONTRIBUTING.md, "Versioning".
+# See DEVELOPER.md, "Versioning and releases".
 on:
   push:
     tags: ["v*"]
@@ -52,7 +52,7 @@ jobs:
           # Release profile keeps line-level debug info for local profiling;
           # strip it from shipped binaries (the GUI goes from ~230 MB to ~25 MB).
           strip "dist/$name/hematite" "dist/$name/hematite-gui"
-          cp LICENSE README.md CONTRIBUTING.md "dist/$name/"
+          cp LICENSE README.md CONTRIBUTING.md DEVELOPER.md "dist/$name/"
           cp crates/hematite-gui/assets/fonts/Inter-OFL.txt "dist/$name/"
           "dist/$name/hematite" --version
           tar -C dist -czf "dist/$name.tar.gz" "$name"

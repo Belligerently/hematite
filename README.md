@@ -1,84 +1,110 @@
-# Hematite
+<p align="center">
+  <img src="docs/images/logo.svg" alt="Hematite logo" width="112">
+</p>
 
-[![CI](https://github.com/Belligerently/hematite/actions/workflows/ci.yml/badge.svg)](https://github.com/Belligerently/hematite/actions/workflows/ci.yml)
+<h1 align="center">Hematite</h1>
 
-A Linux-native, open-source Xbox One runtime, written in Rust.
+<p align="center">
+  <strong>An open-source Xbox One runtime for Linux, written in Rust.</strong>
+</p>
 
-> **Pre-alpha.** Hematite runs small homebrew test programs (C runtime,
-> threads, files), not games yet. Graphics, input and the UWP app model are
-> next. See the [roadmap](docs/ROADMAP.md).
+<p align="center">
+  <a href="https://github.com/Belligerently/hematite/actions/workflows/ci.yml"><img src="https://github.com/Belligerently/hematite/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/Belligerently/hematite/releases/latest"><img src="https://img.shields.io/github/v/release/Belligerently/hematite?label=release" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue" alt="License: GPL-3.0-or-later"></a>
+  <img src="https://img.shields.io/badge/status-pre--alpha-orange" alt="Status: pre-alpha">
+</p>
 
-## What it is
+<p align="center">
+  <img src="docs/images/screenshot-library-dark.png" alt="Hematite's library with homebrew titles" width="49%">
+  <img src="docs/images/screenshot-title-page.png" alt="A title page showing compatibility and play history" width="49%">
+</p>
 
-Xbox One titles are x86-64 Windows executables running on a trimmed-down
-Windows. Because the CPU is ordinary x86-64, Hematite doesn't emulate a CPU.
-It loads the title into a Linux process, runs its code natively, and
-reimplements the system libraries the title calls (kernel, C runtime and,
-soon, WinRT and Direct3D) in Rust.
+---
 
-Today that makes Hematite something like a small, console-focused Wine. The
-Xbox-specific layers (the UWP app model, Direct3D to Vulkan, controller input,
-then Xbox-only APIs) are what the roadmap builds next. How it all fits
-together is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Hematite runs Xbox One homebrew natively on Linux. The Xbox One's CPU is an
+ordinary x86-64 chip, so instead of emulating a CPU, Hematite loads a title
+straight into a Linux process and re-implements the system libraries it calls
+(the kernel, the C and C++ runtimes, WinRT and soon Direct3D) in Rust.
+
+It's built Linux-first and open source from day one, with a desktop app that
+shows exactly what each title needs and what's still missing.
+
+> [!IMPORTANT]
+> **Hematite is pre-alpha.** It runs test programs and gets real homebrew
+> (RetroArch's UWP build) through startup, but it can't run games yet: there
+> is no graphics, audio or controller support so far. See the
+> [roadmap](docs/ROADMAP.md).
+
+## Features
+
+- **Native execution.** No CPU emulation: titles run directly on your
+  processor.
+- **Homebrew packages as-is.** Open `.appx`/`.msix` packages and bundles,
+  unpacked package folders or plain `.exe` files.
+- **A real desktop app.**
+  - A library with each package's own artwork.
+  - Compatibility scores, play history and per-title details.
+  - A live console, themes and accent colors.
+- **Transparent compatibility.** Every title page lists the system functions
+  it imports and which ones Hematite implements, and runs report any missing
+  function they hit.
+- **Windows behavior where it matters.** Threads and synchronization, files,
+  memory-mapped files and structured exception handling (C++ exceptions
+  included), plus the C runtime, `HSTRING` and more: over 400 system
+  functions so far.
+- **Clean-room and GPL.** No Microsoft code, SDKs, keys or firmware, ever.
 
 ## Status
 
 | Area | State |
 |---|---|
-| PE loading, relocation, imports, TLS | ✅ Working |
-| Threads, events, mutexes, semaphores, critical sections, waits | ✅ Working |
-| Files (`CreateFile`, C stdio), modules, memory, time | ✅ Working |
-| C runtime (`msvcrt`, `ucrtbase`, `api-ms-win-crt-*`) | ✅ Core functions |
-| `.appx` / `.msix` packages and bundles | ✅ Working |
-| Desktop app (library, console, inspector, settings) | ✅ Working |
-| Structured exceptions (SEH), GCC C++ exceptions | ✅ Working |
-| MSVC C++ exceptions (`__CxxFrameHandler4`) | ⏳ Next |
-| WinRT and UWP app model (CoreApplication, CoreWindow) | ⏳ Next |
-| Direct3D 11 → Vulkan | ⏳ Next |
-| Controller input, audio | ⏳ Planned |
-| Direct3D 12, Xbox-only APIs, retail containers | 🔬 Research |
+| Loading and running Windows x64 programs | ✅ Working |
+| Threads, synchronization, files, memory mapping | ✅ Working |
+| C runtime, structured and GCC C++ exceptions | ✅ Working |
+| `.appx` / `.msix` packages, desktop app | ✅ Working |
+| WinRT core, C++/CX runtime | 🚧 In progress |
+| MSVC C++ exceptions, C++ standard library | ⏳ Next |
+| UWP app model (windows), Direct3D 11 → Vulkan | ⏳ Planned |
+| Audio, controllers | ⏳ Planned |
+| Retail games | 🔬 Research |
+
+Real-world progress is tracked per title. RetroArch's UWP build currently
+gets through C++/CX startup, with 228 of its 463 imports implemented (see
+[docs/compatibility/retroarch-uwp.md](docs/compatibility/retroarch-uwp.md)).
 
 ## Getting Hematite
 
-Prebuilt x86-64 Linux binaries are attached to
-[GitHub releases](https://github.com/Belligerently/hematite/releases).
-Versions are dates (`YYYY.MM.N`, for example `2026.12.1`). Builds from source
-between releases report themselves as `…-dev+<commit>`; run
-`hematite --version` to see yours.
-
-## Building
-
-Requirements: x86-64 Linux and a recent stable Rust toolchain. The test
-programs also need mingw-w64 and `zip`.
+**Download** the latest x86-64 Linux build from
+[Releases](https://github.com/Belligerently/hematite/releases/latest). It
+needs glibc 2.39 or newer (Ubuntu 24.04, Fedora 40, Debian 13 or later).
 
 ```sh
-# Fedora
-sudo dnf install cargo rust mingw64-gcc mingw64-gcc-c++ zip
-# Debian / Ubuntu
-sudo apt install cargo rustc gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 zip
+tar xf hematite-*-linux-x86_64.tar.gz
+cd hematite-*-linux-x86_64
+./hematite-gui
+```
 
+**Or build from source** with a recent Rust toolchain:
+
+```sh
 cargo build --release
-cargo test            # builds the Windows test programs too
+./target/release/hematite-gui
 ```
 
-## Usage
+The [developer guide](DEVELOPER.md) has the full setup, including the test
+toolchain.
 
-### Desktop app
+## Quick start
 
-```sh
-cargo run --release -p hematite-gui
-```
+1. Open Hematite and click **Add folder**, or drop a folder, an `.appx` or an
+   `.exe` onto the window.
+2. Pick a title to see its compatibility and the functions it uses.
+3. Press **Play**. Output and any missing functions appear in the **Console**.
 
-- **Add titles:** add a library folder, or drop folders, `.appx`/`.msix`
-  packages or `.exe` files onto the window. Packages show their own artwork.
-- **Run:** press **Play**. Each title runs in its own process, so a crash
-  never takes the app down.
-- **Title page:** shows compatibility (the share of system functions
-  Hematite implements), play history and every function the title imports.
-- **Console:** streams output and lists any missing functions a run hits.
-  That list is how you find what to implement next.
-- **Settings:** theme, accent color, interface size, library layout and debug
-  options. Settings and play history live in `~/.config/hematite/`.
+<p align="center">
+  <img src="docs/images/screenshot-library-light.png" alt="The library in list view with the light theme" width="60%">
+</p>
 
 | Shortcut | Action |
 |---|---|
@@ -89,57 +115,58 @@ cargo run --release -p hematite-gui
 | <kbd>Ctrl</kbd>+<kbd>L</kbd> | Console |
 | <kbd>Ctrl</kbd>+<kbd>,</kbd> | Settings |
 
-Right-click a title for more actions.
+There's also a command line: `hematite inspect <title>` and
+`hematite run <title>`.
 
-For automated UI checks, `HEMATITE_GUI_SCREENSHOT=out.ppm` (with optional
-`HEMATITE_GUI_PAGE`, `HEMATITE_GUI_SELECT` and `HEMATITE_GUI_AUTORUN=1`)
-renders a page, saves a screenshot and exits.
+## FAQ
 
-### Command line
+**Can it run my games?**
+Not yet. Hematite is pre-alpha: no graphics, audio or controller support yet.
+Homebrew comes first; retail games are a later research track.
 
-```sh
-hematite inspect path/to/title.appx   # headers, sections, imports (+ = implemented)
-hematite run     path/to/title.appx   # .appx/.msix/bundles, unpacked folders or .exe
-```
+**Do I need an Xbox?**
+No. Homebrew packages are not encrypted, so Hematite reads them directly.
 
-Packages are extracted to `~/.cache/hematite/packages/`.
-`HEMATITE_FORCE_RELOCATE=1` loads the image away from its preferred address,
-to test relocation.
+**Is this legal?**
+Hematite contains no Microsoft code, keys or firmware, and is developed
+clean-room from public documentation and observed behavior. It never uses
+leaked SDKs. You supply the software you run: homebrew, or content dumped from
+your own console. See the
+[clean-room policy](CONTRIBUTING.md#clean-room-policy).
 
-## Security
+**How is this different from Wine?**
+Wine targets desktop Windows broadly. Hematite targets what Xbox One titles
+use (the UWP app model, Xbox-specific APIs, a single GPU family) and is
+written from scratch in Rust, with a console-style library app.
 
+**Does it run on ARM?**
+Not yet. ARM64 is planned on top of FEX-Emu
+([roadmap](docs/ROADMAP.md#arm64-hosts-planned-via-fex-emu-or-box64)).
+
+**Is it safe to run anything with it?**
 Hematite is **not a sandbox**. Titles run as native code with your user's
 permissions, just as programs do under Wine. Only run software you trust.
 
-## Legal
-
-Hematite contains no Microsoft code, SDK material, keys or firmware, and never
-will. It's developed clean-room from public documentation and from observing
-software's behavior. It doesn't use leaked SDKs. It runs software you have the
-right to run: homebrew, or content you dumped from your own console. See the
-[clean-room policy](CONTRIBUTING.md#clean-room-policy).
-
-Xbox and Xbox One are trademarks of Microsoft. Hematite is not affiliated with
-or endorsed by Microsoft.
-
 ## Contributing
 
-Contributions are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md),
-which covers the clean-room rules, building and testing, and a step-by-step
-guide to implementing the system functions titles need. To report how a title
-behaves, use the *Compatibility report* issue template.
+Contributions are welcome, from compatibility reports to new system
+functions.
 
 | Document | What's in it |
 |---|---|
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Clean-room policy, building, adding functions, code style |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How loading, threads, the kernel and the CRT work |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | What's done and the order of what's next |
-| [docs/compatibility/](docs/compatibility/) | Per-title findings, e.g. [RetroArch UWP](docs/compatibility/retroarch-uwp.md) |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Ways to help, the clean-room policy, pull requests |
+| [DEVELOPER.md](DEVELOPER.md) | Setup, building, tests, debugging, adding functions, releases |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How loading, threads, exceptions, the kernel and the CRT work |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | What's done and what's next |
+| [docs/compatibility/](docs/compatibility/) | Per-title findings |
 
 ## License
 
-GPL-3.0-or-later. See [LICENSE](LICENSE).
+Hematite is licensed under the [GNU General Public License v3.0 or later](LICENSE).
 
 The desktop app bundles the [Inter](https://github.com/rsms/inter) typeface,
 licensed under the SIL Open Font License 1.1
 ([crates/hematite-gui/assets/fonts/Inter-OFL.txt](crates/hematite-gui/assets/fonts/Inter-OFL.txt)).
+
+Xbox and Xbox One are trademarks of Microsoft. Hematite is not affiliated with
+or endorsed by Microsoft.

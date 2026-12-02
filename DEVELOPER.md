@@ -1,0 +1,269 @@
+# Developer guide
+
+Everything you need to work on Hematite's code: setup, building, testing,
+debugging, how to add the system functions titles need, and how releases
+are made. Before contributing, also read [CONTRIBUTING.md](CONTRIBUTING.md)
+for the clean-room policy and how pull requests work.
+
+- [Setup](#setup)
+- [Building and running](#building-and-running)
+- [Tests](#tests)
+- [Project layout](#project-layout)
+- [Adding a system function](#adding-a-system-function)
+- [Debugging](#debugging)
+- [Code style](#code-style)
+- [CI](#ci)
+- [Versioning and releases](#versioning-and-releases)
+- [Platform notes](#platform-notes)
+
+## Setup
+
+You need x86-64 Linux, a recent stable Rust toolchain with rustfmt and
+clippy, and mingw-w64 (C and C++) plus `zip` for the Windows test programs.
+
+```sh
+# Fedora
+sudo dnf install cargo rust rustfmt clippy mingw64-gcc mingw64-gcc-c++ zip
+# Debian / Ubuntu
+sudo apt install cargo rustc rustfmt rust-clippy gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 zip
+```
+
+## Building and running
+
+```sh
+cargo build                       # debug build of everything
+cargo build --release             # optimized
+
+cargo run -p hematite-gui         # the desktop app
+cargo run -p hematite-cli -- inspect path/to/title.appx
+cargo run -p hematite-cli -- run     path/to/title.appx
+```
+
+`hematite inspect` prints headers, sections and every import, with `+`
+marking the ones Hematite implements. `hematite run` loads and runs a title
+until it exits or calls something missing. Both accept `.appx`/`.msix`
+packages, bundles, unpacked package folders and bare `.exe` files.
+
+Where things live at runtime:
+
+| Path | What |
+|---|---|
+| `~/.config/hematite/settings.toml` | App settings |
+| `~/.config/hematite/history.toml` | Play history |
+| `~/.cache/hematite/packages/` | Extracted package files (safe to delete) |
+
+`XDG_CONFIG_HOME` and `XDG_CACHE_HOME` move them, which is handy for
+throwaway test setups.
+
+## Tests
+
+```sh
+cargo test
+```
+
+This runs the unit tests and the end-to-end tests in
+`crates/hematite-cli/tests/homebrew.rs`. The end-to-end tests first build the
+Windows test programs in `tests/homebrew/` with mingw (via `make`), then run
+them through Hematite:
+
+| Program | Covers |
+|---|---|
+| `hello/hello.exe` | Freestanding loader test importing `kernelx.dll`, at its preferred address and relocated; also packed as `HelloHomebrew.appx` with artwork |
+| `hello/trap.exe` | Calling an import that doesn't exist is reported by name |
+| `crt/crt.exe`, `crt/crt-msvcrt.exe` | C runtime: printf (mingw and msvcrt paths), heap, files, threads, TLS, locks, events |
+| `crt/sys.exe` | Startup-time kernel/CRT: condition variables, InitOnce, SLists, FindFirstFile, file mappings, time, sscanf, strtok, strftime |
+| `eh/eh.exe` | C++ exceptions through Windows SEH: unwinding, destructors, rethrow, threads |
+| `eh/unhandled.exe` | Unhandled exceptions reach the filter and set the exit code |
+
+Test programs print `ok`/`FAIL` lines and end with `all checks passed`. Run
+one by hand with `make -C tests/homebrew/crt` and then
+`target/debug/hematite run tests/homebrew/crt/build/sys.exe`.
+
+## Project layout
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the pieces fit
+together and [docs/ROADMAP.md](docs/ROADMAP.md) for what's next.
+
+| Path | What lives there |
+|---|---|
+| `crates/hematite-pe` | PE32+ parser |
+| `crates/hematite-loader` | Mapping, relocation, import linking, module registry, guest threads |
+| `crates/hematite-kernel` | Implementations of system DLL exports |
+| `crates/hematite-package` | `.appx`/`.msix` packages, manifests, artwork, library scanning |
+| `crates/hematite-cli` | `hematite` command and end-to-end tests |
+| `crates/hematite-gui` | Desktop app |
+| `build-support/version.rs` | Stamps the build version into the binaries |
+| `tests/homebrew` | Windows test programs built from source with mingw |
+| `docs/compatibility` | Per-title findings (e.g. RetroArch) |
+| `docs/releases` | Release notes, one file per version |
+
+## Adding a system function
+
+Most work on Hematite is implementing functions titles import. The loop is:
+
+1. **Find what's missing.** Run the title (or a test program) and read the
+   report, or inspect it:
+   ```sh
+   hematite inspect path/to/title.appx      # unmarked imports are missing
+   hematite run path/to/title.appx          # stops at the first missing call
+   ```
+2. **Pick the module.** Implementations live in
+   `crates/hematite-kernel/src/`:
+
+   | Area | File |
+   |---|---|
+   | Console, heap, virtual memory, process exit | `kernel32.rs` |
+   | Handles, events, mutexes, semaphores, threads, waits, critical sections, condition variables, InitOnce, SLists, TLS | `sync.rs` |
+   | `CreateFile` family, find files, directories, file mappings | `files.rs` |
+   | Modules, `VirtualQuery`/`VirtualProtect`, code pages, process info, environment | `process.rs` |
+   | Time conversion, version, power and memory status, small odds and ends | `system.rs` |
+   | Structured exception handling (`RaiseException`, `RtlUnwindEx`...) | `seh.rs` |
+   | WinRT core (`HSTRING`, `RoInitialize`, errors) and C++/CX (`vccorlib140`) | `winrt.rs` |
+   | C++ standard library runtime (`msvcp140`) | `stl.rs` |
+   | C runtime (`msvcrt`, `ucrtbase`, `api-ms-win-crt-*`, `vcruntime140*`) | `crt/` |
+
+   DLL names are grouped into families in `hematite-kernel/src/lib.rs`
+   (`dll_family`). For example, `kernelx.dll`, `kernel32.dll`,
+   `kernelbase.dll`, `ntdll.dll` and `api-ms-win-core-*` share one
+   implementation. Add a new family (and module) when a new DLL appears, such
+   as `d3d11_x`.
+3. **Write it.** Every export is a plain Rust function using the Windows x64
+   calling convention:
+   ```rust
+   /// What it does, and any deliberate deviation from Windows.
+   extern "win64" fn GetTickCount64() -> u64 {
+       sys::monotonic_ns() / 1_000_000
+   }
+   ```
+   - Use `extern "win64"`, or `unsafe extern "win64"` when it dereferences
+     guest pointers.
+   - Match Windows types exactly: `BOOL` is `i32`, `DWORD` is `u32`, `long`
+     is **32-bit**, and handles and pointers are `usize`.
+   - Report failures the Windows way: return the documented failure value and
+     call `set_error(ERROR_...)`.
+   - Guest pointers are trusted the way Windows trusts them (a bad pointer
+     crashes the title, as on hardware). But never let guest input crash
+     *Hematite* outside guest-owned memory, for example by indexing host
+     tables with guest-controlled values.
+   - Variadic C functions (`printf` style) need an entry thunk; see
+     `crt/variadic.rs`. Functions that need their caller's register state use
+     the capturing thunks in `seh.rs`.
+   - Data exports (variables like `_commode`) return the variable's address.
+4. **Register it** in the module's `resolve` table (the `table!(...)` list).
+5. **Test it.** Add unit tests for pure logic (see `crt/format.rs`,
+   `crt/scanf.rs` and `winrt.rs`). For behavior, extend a program in
+   `tests/homebrew/` (or add one) and an end-to-end test.
+
+Stubs are fine when a function genuinely doesn't matter yet. Make them return
+a plausible success value and leave a comment explaining why.
+
+## Debugging
+
+| Variable | Effect |
+|---|---|
+| `HEMATITE_FORCE_RELOCATE=1` | Load the image away from its preferred base, to exercise relocation |
+| `HEMATITE_TRACE_SEH=1` | Trace exception dispatch and unwinding frame by frame |
+| `HEMATITE_GUI_SCREENSHOT=out.ppm` | Render a GUI page, save a screenshot and exit |
+| `HEMATITE_GUI_PAGE=library\|title\|console\|settings` | Page for the screenshot |
+| `HEMATITE_GUI_SELECT=<name>` | Select the first title whose name contains this |
+| `HEMATITE_GUI_AUTORUN=1` | Run the selected title and wait for it before the screenshot |
+| `HEMATITE_RELEASE=1` | Build-time: stamp a plain release version |
+
+**Guest crashes.** A guest `abort()` prints a backtrace of image-relative
+addresses. Turn them into function names (when the title has symbols) with:
+
+```sh
+x86_64-w64-mingw32-addr2line -f -C -e title.exe 0x<address>
+```
+
+**Missing functions.** The loader reports
+`guest called unimplemented import dll!Name` and exits with code 70. The GUI
+shows these on the title page and in the console.
+
+**README screenshots** are made with the screenshot variables above, using
+only the test programs (never copyrighted artwork), for example:
+
+```sh
+XDG_CONFIG_HOME=/tmp/hm-shots HEMATITE_GUI_SCREENSHOT=shot.ppm \
+  HEMATITE_GUI_PAGE=library target/release/hematite-gui
+magick shot.ppm -strip docs/images/screenshot-library-dark.png
+```
+
+## Code style
+
+- `cargo fmt` (settings in `rustfmt.toml`: 120-column lines).
+- Every source file starts with `// SPDX-License-Identifier: GPL-3.0-or-later`.
+- Module docs (`//!`) explain *why* the code works the way it does,
+  especially anything about Windows or Xbox behavior that isn't obvious.
+- No new dependencies in `hematite-pe`, `hematite-loader` or
+  `hematite-kernel` without discussion: they run inside the guest process and
+  should stay small. The GUI can use well-maintained crates.
+- Prefer clear, boring code over clever code.
+
+## CI
+
+`.github/workflows/ci.yml` runs on every push and pull request (Ubuntu 24.04
+with mingw-w64):
+
+- `cargo fmt --check`
+- `cargo clippy --all-targets` with warnings as errors
+- build, the full test suite, and a CLI smoke test
+
+Run the same locally before opening a pull request:
+
+```sh
+cargo fmt --all
+cargo clippy --all-targets
+cargo test
+```
+
+## Versioning and releases
+
+Hematite uses **date versions**, `YYYY.MM.N`:
+
+- `YYYY.MM` is the year and month of the release. `N` counts releases within
+  that month, starting at 1: `2026.12.1`, `2026.12.2`, then `2027.1.1`.
+  Months have no leading zero, because Cargo versions don't allow one.
+- The version lives once, in the workspace `Cargo.toml`
+  (`[workspace.package] version`). Every crate inherits it.
+- Builds stamp their full version at compile time:
+
+  | Build | Version shown |
+  |---|---|
+  | Release (HEAD tagged `v<version>`, clean tree, or `HEMATITE_RELEASE=1`) | `2026.12.1` |
+  | Any other build | `2026.12.2-dev+45f2ecf` |
+  | With uncommitted changes | `2026.12.2-dev+45f2ecf.dirty` |
+
+  `hematite --version`, the app sidebar and the first line of every console
+  run show it.
+
+**Cutting a release:**
+
+1. Make sure `main` is green and `Cargo.toml` has the version you want to
+   release (for example `2026.12.1`). Write the release notes in
+   `docs/releases/<version>.md`: what the release can do, what's new and the
+   known limits. The release fails without this file.
+2. Tag that commit and push the tag:
+   ```sh
+   git tag -a v2026.12.1 -m "Hematite 2026.12.1"
+   git push origin v2026.12.1
+   ```
+   The release workflow (`.github/workflows/release.yml`):
+   - checks the tag matches `Cargo.toml`;
+   - runs the tests and builds stripped binaries;
+   - publishes a GitHub release with an x86-64 Linux tarball and its SHA-256.
+
+   The notes file gets a build table appended: commit, build date, glibc
+   baseline, Rust toolchain and checksum.
+3. Bump `Cargo.toml` to the **next** version (`2026.12.2`, or `2027.1.1` in a
+   new month) and commit, so later builds read `2026.12.2-dev+…` rather than
+   looking older than the release.
+
+## Platform notes
+
+Hematite targets **x86-64 Linux**: guest code runs natively, so other
+architectures need an x86-64 translator. ARM64 is planned on top of FEX-Emu
+or Box64 (see the
+[roadmap](docs/ROADMAP.md#arm64-hosts-planned-via-fex-emu-or-box64)). Keep
+every call from a title into Hematite going through the import table or trap
+stubs, so that boundary stays translator-friendly.

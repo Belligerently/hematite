@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hematite logo: a faceted hematite crystal. GPL-3.0-or-later, part of the Hematite project. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Hematite</title>
+  <polygon points="256,20.48 40.96,184.32 163.84,184.32" fill="#c84b3c" stroke="#c84b3c" stroke-width="1" stroke-linejoin="round"/>
+  <polygon points="256,20.48 163.84,184.32 348.16,184.32" fill="#a43d31" stroke="#a43d31" stroke-width="1" stroke-linejoin="round"/>
+  <polygon points="256,20.48 348.16,184.32 471.04,184.32" fill="#843127" stroke="#843127" stroke-width="1" stroke-linejoin="round"/>
+  <polygon points="40.96,184.32 256,491.52 163.84,184.32" fill="#94372c" stroke="#94372c" stroke-width="1" stroke-linejoin="round"/>
+  <polygon points="163.84,184.32 256,491.52 348.16,184.32" fill="#702a21" stroke="#702a21" stroke-width="1" stroke-linejoin="round"/>
+  <polygon points="348.16,184.32 256,491.52 471.04,184.32" fill="#541f19" stroke="#541f19" stroke-width="1" stroke-linejoin="round"/>
+</svg>
