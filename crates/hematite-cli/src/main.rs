@@ -135,6 +135,7 @@ fn run(path: &Path) -> Res<u8> {
     let exe = hematite_package::prepare_for_run(&title)?;
     hematite_kernel::set_package(
         &hematite_package::identity(&title),
+        &title.name,
         exe.parent().unwrap_or(std::path::Path::new(".")),
     );
     let data = std::fs::read(&exe).map_err(|e| format!("{}: {e}", exe.display()))?;

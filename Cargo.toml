@@ -20,6 +20,8 @@ hematite-pe = { path = "crates/hematite-pe" }
 hematite-loader = { path = "crates/hematite-loader" }
 hematite-kernel = { path = "crates/hematite-kernel" }
 hematite-package = { path = "crates/hematite-package" }
+# Same version eframe uses, so the GUI and the guest share one build.
+winit = "0.30"
 
 [profile.release]
 debug = 1

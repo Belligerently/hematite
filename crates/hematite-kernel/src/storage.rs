@@ -21,14 +21,25 @@ use crate::com::{self, guid, Class, ClassInfo, Guid, Interface, E_POINTER, HRESU
 
 static IDENTITY: Mutex<Option<String>> = Mutex::new(None);
 static INSTALL_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+static DISPLAY_NAME: Mutex<Option<String>> = Mutex::new(None);
 
 /// Describe the running title: its package identity (manifest `Identity
 /// Name`, or the program name for loose executables), which keys its data
 /// folders, and the folder it's installed in (the package root).
-pub fn set_package(identity: &str, install_dir: &Path) {
+pub fn set_package(identity: &str, display_name: &str, install_dir: &Path) {
     *IDENTITY.lock().unwrap_or_else(|e| e.into_inner()) = Some(identity.to_string());
+    *DISPLAY_NAME.lock().unwrap_or_else(|e| e.into_inner()) = Some(display_name.to_string());
     let dir = std::fs::canonicalize(install_dir).unwrap_or_else(|_| install_dir.to_path_buf());
     *INSTALL_DIR.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir);
+}
+
+/// The title's display name (window title).
+pub(crate) fn display_name() -> String {
+    DISPLAY_NAME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .unwrap_or_else(|| "Hematite".into())
 }
 
 fn install_dir() -> PathBuf {
@@ -389,7 +400,7 @@ mod tests {
     fn application_data_folders() {
         let dir = std::env::temp_dir().join(format!("hematite-storage-test-{}", std::process::id()));
         std::env::set_var("XDG_DATA_HOME", &dir);
-        set_package("Test.Title", &dir);
+        set_package("Test.Title", "Test Title", &dir);
         unsafe {
             let factory = com::activation_factory("Windows.Storage.ApplicationData").unwrap();
             let mut statics = 0u64;

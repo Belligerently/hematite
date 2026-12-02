@@ -10,12 +10,16 @@
 //! Anything not listed in [`resolve`] is reported by the loader as an
 //! unimplemented import the first time the guest calls it.
 
+mod appmodel;
+mod asyncop;
+mod collections;
 mod com;
 pub mod crt;
 mod cx;
 mod cxx;
 mod files;
 mod handles;
+mod input;
 mod kernel32;
 mod process;
 pub mod seh;
@@ -25,6 +29,7 @@ mod sync;
 mod sys;
 mod sysinfo;
 pub mod system;
+mod window;
 mod winrt;
 
 pub use crt::set_args;
@@ -49,6 +54,9 @@ pub fn dll_family(dll: &str) -> String {
     }
     if stem.starts_with("vccorlib140") {
         return "vccorlib".into();
+    }
+    if stem.starts_with("xinput") {
+        return "xinput".into();
     }
     if stem.starts_with("api-ms-win-crt-") {
         return "crt".into();
@@ -148,6 +156,7 @@ pub fn resolve(dll: &str, name: &str) -> Option<ExportAddr> {
         "crt" => crt::resolve(name),
         "vccorlib" => winrt::resolve_vccorlib(name),
         "msvcp" => stl::resolve(name),
+        "xinput" => input::resolve(name),
         _ => None,
     }
 }

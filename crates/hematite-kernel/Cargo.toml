@@ -9,3 +9,4 @@ repository.workspace = true
 [dependencies]
 hematite-pe.workspace = true
 hematite-loader.workspace = true
+winit.workspace = true

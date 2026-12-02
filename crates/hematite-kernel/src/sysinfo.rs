@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `Windows.System.Profile.AnalyticsInfo`: which kind of device this is.
+//! `Windows.System.Profile.AnalyticsInfo` (which kind of device this is) and
+//! `Windows.System.UserProfile.GlobalizationPreferences` (the user's
+//! languages and region, from the host locale).
 //!
 //! Titles check the device family to pick their Xbox code paths, so
 //! Hematite reports an Xbox One X (`Windows.Xbox`, device form
@@ -102,8 +104,109 @@ unsafe extern "win64" fn get_device_family_version(_this: u64, out: *mut usize) 
     string_out(out, &version_string())
 }
 
+// ------------------------------------------------------------------ GlobalizationPreferences
+
+const IID_IGLOBALIZATIONPREFERENCESSTATICS: Guid = guid(
+    0x01bf4326,
+    0xed37,
+    0x4e96,
+    [0xb0, 0xe9, 0xc1, 0x34, 0x0d, 0x1e, 0xa1, 0x58],
+);
+
+/// The host locale as a BCP-47 tag (`en_US.UTF-8` -> `en-US`).
+fn host_language() -> String {
+    let raw = ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .filter_map(|v| std::env::var(v).ok())
+        .find(|v| !v.is_empty() && v != "C" && v != "POSIX")
+        .unwrap_or_else(|| "en_US".into());
+    language_tag(&raw)
+}
+
+fn language_tag(locale: &str) -> String {
+    let base = locale.split(['.', '@']).next().unwrap_or("en_US");
+    let tag = base.replace('_', "-");
+    if tag.is_empty() {
+        "en-US".into()
+    } else {
+        tag
+    }
+}
+
+pub(crate) fn globalization_preferences_factory() -> u64 {
+    static CLASS: OnceLock<ClassInfo> = OnceLock::new();
+    let class = com::class_info(&CLASS, || Class {
+        name: "Windows.System.UserProfile.GlobalizationPreferences",
+        interfaces: vec![
+            Interface {
+                name: "IActivationFactory",
+                iid: com::IID_IACTIVATIONFACTORY,
+                methods: vec![("ActivateInstance", f!(com::not_activatable))],
+            },
+            Interface {
+                name: "IGlobalizationPreferencesStatics",
+                iid: IID_IGLOBALIZATIONPREFERENCESSTATICS,
+                methods: vec![
+                    ("get_Calendars", f!(calendars)),
+                    ("get_Clocks", f!(clocks)),
+                    ("get_Currencies", f!(currencies)),
+                    ("get_Languages", f!(languages)),
+                    ("get_HomeGeographicRegion", f!(home_region)),
+                    ("get_WeekStartsOn", f!(week_starts_on)),
+                ],
+            },
+        ],
+    });
+    com::create(class, ())
+}
+
+unsafe fn list_out(out: *mut u64, items: &[&str]) -> HRESULT {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    *out = crate::collections::string_vector(items.iter().map(|s| s.to_string()).collect());
+    S_OK
+}
+
+unsafe extern "win64" fn calendars(_this: u64, out: *mut u64) -> HRESULT {
+    list_out(out, &["GregorianCalendar"])
+}
+
+unsafe extern "win64" fn clocks(_this: u64, out: *mut u64) -> HRESULT {
+    list_out(out, &["24HourClock"])
+}
+
+unsafe extern "win64" fn currencies(_this: u64, out: *mut u64) -> HRESULT {
+    list_out(out, &["USD"])
+}
+
+unsafe extern "win64" fn languages(_this: u64, out: *mut u64) -> HRESULT {
+    list_out(out, &[&host_language()])
+}
+
+unsafe extern "win64" fn home_region(_this: u64, out: *mut usize) -> HRESULT {
+    let lang = host_language();
+    string_out(out, lang.rsplit('-').next().filter(|r| r.len() == 2).unwrap_or("US"))
+}
+
+/// `DayOfWeek.Monday`.
+unsafe extern "win64" fn week_starts_on(_this: u64, out: *mut u32) -> HRESULT {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    *out = 1;
+    S_OK
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn locale_to_language_tag() {
+        assert_eq!(super::language_tag("en_US.UTF-8"), "en-US");
+        assert_eq!(super::language_tag("de_DE@euro"), "de-DE");
+        assert_eq!(super::language_tag("fr"), "fr");
+    }
+
     #[test]
     fn version_is_packed_like_windows() {
         // 10.0.19041.0 = 0x000A_0000_4A61_0000

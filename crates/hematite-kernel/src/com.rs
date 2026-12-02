@@ -70,6 +70,22 @@ pub(crate) fn format_guid(g: &Guid) -> String {
     )
 }
 
+/// `HEMATITE_TRACE_WINRT=1`: log activations, interface queries and async
+/// completions.
+pub(crate) fn tracing() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("HEMATITE_TRACE_WINRT").is_ok_and(|v| v == "1"))
+}
+
+macro_rules! trace {
+    ($($t:tt)*) => {
+        if $crate::com::tracing() {
+            eprintln!("winrt: {}", format!($($t)*));
+        }
+    };
+}
+pub(crate) use trace;
+
 /// Print `what` once per process.
 pub(crate) fn note_once(what: String) {
     static SEEN: Mutex<Option<HashSet<String>>> = Mutex::new(None);
@@ -102,7 +118,7 @@ pub(crate) struct ClassInfo {
     vtables: Vec<usize>,
 }
 
-const MAX_INTERFACES: usize = 8;
+const MAX_INTERFACES: usize = 12;
 
 impl ClassInfo {
     pub(crate) fn new(class: Class) -> ClassInfo {
@@ -185,6 +201,18 @@ unsafe extern "win64" fn query_interface(this: u64, iid: *const u8, out: *mut u6
     } else {
         obj.class.class.interfaces.iter().position(|i| i.iid == g)
     };
+    trace!(
+        "QueryInterface {} {{{}}} -> {}",
+        obj.class.class.name,
+        format_guid(&g),
+        slot.map_or("no".to_string(), |i| obj
+            .class
+            .class
+            .interfaces
+            .get(i)
+            .map_or("IInspectable", |x| x.name)
+            .to_string())
+    );
     match slot {
         Some(i) => {
             obj.refs.fetch_add(1, Ordering::AcqRel);
@@ -313,10 +341,23 @@ unsafe extern "win64" fn unimplemented_method(info: *const (usize, usize)) -> ! 
 /// The WinRT classes Hematite provides, by activation name: a new
 /// reference to the class's activation factory.
 pub(crate) fn activation_factory(name: &str) -> Option<u64> {
+    trace!("activate {name}");
     match name {
         "Windows.Storage.ApplicationData" => Some(crate::storage::application_data_factory()),
         "Windows.ApplicationModel.Package" => Some(crate::storage::package_factory()),
         "Windows.System.Profile.AnalyticsInfo" => Some(crate::sysinfo::analytics_info_factory()),
+        "Windows.ApplicationModel.Core.CoreApplication" => Some(crate::appmodel::core_application_factory()),
+        "Windows.UI.Core.CoreWindow" => Some(crate::appmodel::core_window_factory()),
+        "Windows.Graphics.Display.DisplayInformation" => Some(crate::appmodel::display_information_factory()),
+        "Windows.UI.Core.SystemNavigationManager" => Some(crate::appmodel::system_navigation_manager_factory()),
+        "Windows.ApplicationModel.PackageCatalog" => Some(crate::appmodel::package_catalog_factory()),
+        "Windows.UI.ViewManagement.ApplicationView" => Some(crate::appmodel::application_view_factory()),
+        "Windows.System.UserProfile.GlobalizationPreferences" => {
+            Some(crate::sysinfo::globalization_preferences_factory())
+        }
+        "Windows.Graphics.Display.Core.HdmiDisplayInformation" => {
+            Some(crate::appmodel::hdmi_display_information_factory())
+        }
         _ => None,
     }
 }

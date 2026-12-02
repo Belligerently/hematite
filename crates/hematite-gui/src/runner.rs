@@ -211,6 +211,7 @@ pub fn guest_main(title_path: PathBuf) -> std::process::ExitCode {
         let path = hematite_package::prepare_for_run(&title)?;
         hematite_kernel::set_package(
             &hematite_package::identity(&title),
+            &title.name,
             path.parent().unwrap_or(std::path::Path::new(".")),
         );
         let data = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;

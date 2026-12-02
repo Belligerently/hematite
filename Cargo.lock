@@ -1499,6 +1499,7 @@ version = "2026.12.3"
 dependencies = [
  "hematite-loader",
  "hematite-pe",
+ "winit",
 ]
 
 [[package]]

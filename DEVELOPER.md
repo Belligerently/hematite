@@ -129,7 +129,11 @@ Most work on Hematite is implementing functions titles import. The loop is:
    | C++/CX runtime (`vccorlib140`: `ref new`, `Platform::Exception`, activation) | `cx.rs` |
    | Host COM/WinRT objects and the class registry | `com.rs` |
    | `ApplicationData`, `Package`, `StorageFolder` | `storage.rs` |
-   | `AnalyticsInfo` (device family) | `sysinfo.rs` |
+   | `AnalyticsInfo` (device family), `GlobalizationPreferences` | `sysinfo.rs` |
+   | UWP app model: `CoreApplication`, views, `CoreWindow`, dispatcher, display info | `appmodel.rs` |
+   | The host window behind `CoreWindow` (winit) | `window.rs` |
+   | `IAsyncAction`, string collections | `asyncop.rs`, `collections.rs` |
+   | XInput | `input.rs` |
    | MSVC C++ exceptions (`_CxxThrowException`, `__CxxFrameHandler3`) | `cxx.rs` |
    | C++ standard library runtime (`msvcp140`) | `stl.rs` |
    | C runtime (`msvcrt`, `ucrtbase`, `api-ms-win-crt-*`, `vcruntime140*`) | `crt/` |

@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The host window behind a title's `CoreWindow`.
+//!
+//! A winit window on the guest's UI thread. Nothing runs it in the
+//! background: the title's own loop calls `CoreDispatcher::ProcessEvents`,
+//! which pumps the host event loop here and gets back what happened, in
+//! UWP terms. Without a display (CI, a headless shell) everything still
+//! works, just with no window.
+
+use std::cell::RefCell;
+use std::time::Duration;
+
+use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
+use winit::event::WindowEvent;
+use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::platform::pump_events::EventLoopExtPumpEvents;
+use winit::window::{Window, WindowId};
+
+/// The default client size in device-independent pixels (a 720p view).
+pub(crate) const DEFAULT_SIZE: (f32, f32) = (1280.0, 720.0);
+
+/// What happened to the window, in UWP terms.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Event {
+    Closed,
+    /// New client size in DIPs.
+    Resized(f32, f32),
+    Visible(bool),
+    Focused(bool),
+}
+
+struct Host {
+    title: String,
+    window: Option<Window>,
+    events: Vec<Event>,
+}
+
+impl ApplicationHandler for Host {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_none() {
+            let attrs = Window::default_attributes()
+                .with_title(self.title.clone())
+                .with_inner_size(LogicalSize::new(DEFAULT_SIZE.0 as f64, DEFAULT_SIZE.1 as f64));
+            match event_loop.create_window(attrs) {
+                Ok(w) => self.window = Some(w),
+                Err(e) => eprintln!("hematite: could not create a window: {e}"),
+            }
+        }
+    }
+
+    fn window_event(&mut self, _event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        let scale = self.window.as_ref().map_or(1.0, |w| w.scale_factor());
+        match event {
+            WindowEvent::CloseRequested => self.events.push(Event::Closed),
+            WindowEvent::Resized(size) => {
+                let logical = size.to_logical::<f64>(scale);
+                self.events
+                    .push(Event::Resized(logical.width as f32, logical.height as f32));
+            }
+            WindowEvent::Occluded(hidden) => self.events.push(Event::Visible(!hidden)),
+            WindowEvent::Focused(focused) => self.events.push(Event::Focused(focused)),
+            _ => {}
+        }
+    }
+}
+
+struct State {
+    event_loop: EventLoop<()>,
+    host: Host,
+}
+
+thread_local! {
+    static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+}
+
+/// Open the window (once per thread). Returns false without a display.
+pub(crate) fn open(title: &str) -> bool {
+    STATE.with(|s| {
+        if s.borrow().is_some() {
+            return true;
+        }
+        let mut builder = EventLoop::builder();
+        // The guest's UI thread isn't necessarily the process's main thread.
+        winit::platform::x11::EventLoopBuilderExtX11::with_any_thread(&mut builder, true);
+        let event_loop = match builder.build() {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("hematite: no window (no display available: {e})");
+                return false;
+            }
+        };
+        let mut state = State {
+            event_loop,
+            host: Host {
+                title: title.to_string(),
+                window: None,
+                events: Vec::new(),
+            },
+        };
+        // The first pump creates the window.
+        let _ = state.event_loop.pump_app_events(Some(Duration::ZERO), &mut state.host);
+        *s.borrow_mut() = Some(state);
+        true
+    })
+}
+
+/// Handle pending host events, waiting up to `wait` for the first one.
+pub(crate) fn pump(wait: Duration) -> Vec<Event> {
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let Some(state) = s.as_mut() else {
+            std::thread::sleep(wait);
+            return Vec::new();
+        };
+        let _ = state.event_loop.pump_app_events(Some(wait), &mut state.host);
+        std::mem::take(&mut state.host.events)
+    })
+}
+
+/// The window's client size in DIPs.
+pub(crate) fn size() -> (f32, f32) {
+    STATE.with(|s| {
+        s.borrow()
+            .as_ref()
+            .and_then(|st| st.host.window.as_ref())
+            .map(|w| {
+                let l = w.inner_size().to_logical::<f64>(w.scale_factor());
+                (l.width as f32, l.height as f32)
+            })
+            .unwrap_or(DEFAULT_SIZE)
+    })
+}
+
+/// Close the window (the title called `CoreWindow::Close` or is exiting).
+pub(crate) fn close() {
+    STATE.with(|s| {
+        if let Some(st) = s.borrow_mut().as_mut() {
+            st.host.window = None;
+        }
+    })
+}

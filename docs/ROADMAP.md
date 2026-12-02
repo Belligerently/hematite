@@ -77,8 +77,8 @@ it with Direct3D 11 and reads a controller.
 
 The order below comes from real targets: RetroArch's UWP build (see
 [compatibility/retroarch-uwp.md](compatibility/retroarch-uwp.md), 149/463
-imports at first, 350 now; it gets its app data and install folders and
-its device family, and stops at the UWP app model, `CoreApplication`), plus a Visual Studio "DirectX 11 App (UWP)" template build once one
+imports at first, 352 now; it runs its UWP view in a real window, enters
+its main loop and stops at video setup, `dxgi!CreateDXGIFactory1`), plus a Visual Studio "DirectX 11 App (UWP)" template build once one
 is available.
 
 1. **WinRT core and the C++/CX runtime.** Done: `HSTRING`, `RoInitialize`,
@@ -111,7 +111,11 @@ is available.
      implementations answer for those names.
    - Map the package folder (read-only), local app data, temp and `C:` onto
      host folders.
-5. **UWP app model** (RetroArch's current stop). `CoreApplication::Run`
+5. **UWP app model.** Done: `CoreApplication::Run` with the full view
+   lifecycle, `CoreWindow` on a winit window pumped by `ProcessEvents`,
+   `RunAsync`, display information, `ApplicationView`. Left: keyboard and
+   pointer events, suspend/resume, applying view settings to the host
+   window. Originally planned: `CoreApplication::Run`
    with `IFrameworkView`, plus
    `CoreWindow` backed by a real Linux window (winit) and its event loop
    (activation, size, visibility, suspend/resume).

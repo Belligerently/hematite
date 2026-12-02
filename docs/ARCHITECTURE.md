@@ -368,6 +368,37 @@ Classes so far:
 - **`Windows.System.Profile.AnalyticsInfo`:** reports device family
   `Windows.Xbox` (an Xbox One X) so titles take their Xbox code paths.
 
+### The UWP app model (`appmodel.rs`, `window.rs`)
+
+`CoreApplication::Run(source)` drives a title's view through Windows'
+lifecycle: `CreateView`, `Initialize(CoreApplicationView)`,
+`SetWindow(CoreWindow)`, `Load`, the view's `Activated` event (with launch
+arguments), then the title's own `Run` loop, then `Uninitialize`. A failing
+step ends `Run` with its HRESULT, as on Windows.
+
+- **The window** is a winit window on the UI thread. Nothing runs it in the
+  background: the title's loop calls `CoreDispatcher::ProcessEvents`, which
+  pumps the host event loop and turns close, resize, visibility and focus
+  changes into `Closed`, `SizeChanged`, `VisibilityChanged` and `Activated`.
+  Without a display everything still works, minus the window.
+- **`RunAsync`** queues a callback that the next `ProcessEvents` runs; its
+  `IAsyncAction` (`asyncop.rs`) completes with the callback's result.
+- **Events** keep their delegates (with a reference) per event source;
+  tokens are process-wide.
+- **Around the window:** `DisplayInformation` (96 DPI, 100 %, landscape),
+  `HdmiDisplayInformation` (1080p60, which Xbox titles query for their
+  resolution), `ApplicationView` (bounds mode, full screen and similar
+  settings, remembered but not applied to the host window yet),
+  `SystemNavigationManager` (back button) and `PackageCatalog`.
+- **`GlobalizationPreferences`** reports the host locale as the user's
+  language, through a string `IVectorView` (`collections.rs`). Generic
+  interface IDs are computed from the type signature, as WinRT does.
+- Interface layouts come from the Windows metadata, via the `windows`
+  crate's generated bindings.
+
+`HEMATITE_TRACE_WINRT=1` logs every activation, `QueryInterface`,
+`RunAsync` and async completion.
+
 ### Paths
 
 Guest paths are converted by `host_path`: backslashes become slashes and a
@@ -418,8 +449,7 @@ title runs, it can do anything your user account can.
   exception, so titles can't catch their own crashes yet.
 - SEH epilogue detection is missing, which only matters for asynchronous
   exceptions. `longjmp` doesn't run unwind handlers.
-- No graphics, audio, input or UWP app model yet, and only a few WinRT
-  classes.
+- No graphics, audio or input yet (XInput reports no controllers).
 - Guest DLLs are never unloaded, and there's no `DLL_PROCESS_DETACH` or
   `DLL_THREAD_DETACH` yet.
 - Code-page conversion handles UTF-8 and Latin-1 only.
