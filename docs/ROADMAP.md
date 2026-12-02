@@ -126,10 +126,10 @@ is available.
    - **Direct3D 11 → Vulkan:** device, swap chain and render-target clear
      first, then buffers, textures, shaders (DXBC to SPIR-V) and draws.
      DXVK's design (zlib-licensed) is the reference.
-7. **Input and audio.** Done: keyboard through `CoreWindow`, XInput on
-   Linux gamepads (evdev), XAudio2 mixed to PulseAudio/PipeWire. Left:
-   mouse/pointer events, rumble, `Windows.Gaming.Input`, XAudio2 effects
-   and submix routing, WASAPI. Sockets (`WS2_32`) are done.
+7. **Input and audio.** Done: keyboard, mouse and touch through
+   `CoreWindow`, XInput on Linux gamepads (evdev), XAudio2 mixed to
+   PulseAudio/PipeWire. Left: rumble, cursor shapes, `Windows.Gaming.Input`,
+   XAudio2 effects and submix routing, WASAPI. Sockets (`WS2_32`) are done.
 
 Milestone check: a sample that clears the screen to a color in response to
 controller buttons runs from its `.appx` on Linux.

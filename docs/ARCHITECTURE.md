@@ -414,10 +414,17 @@ step ends `Run` with its HRESULT, as on Windows.
   from each device's ranges (Y axes flipped), and the d-pad comes from hat
   axes or d-pad buttons. Up to four controllers are XInput users 0-3.
   Rumble and battery levels aren't real yet.
-- **Scripted input:** `HEMATITE_INPUT="2500:Down,3000:Enter"` plays key
-  presses (milliseconds after the window opened). With
-  `HEMATITE_SCREENSHOT` it gives repeatable checks without a person at the
-  keyboard.
+- **Mouse and touch:** cursor moves, buttons, the wheel (120 per notch),
+  enter/leave and touch contacts become `PointerMoved`/`Pressed`/
+  `Released`/`WheelChanged`/`Entered`/`Exited`, with `PointerPoint`
+  objects (position in DIPs, id, frame, timestamp, contact) and their
+  properties (buttons, wheel, update kind), on a mouse or touch
+  `PointerDevice`. `CoreWindow.PointerCursor` is real: setting it to null
+  hides the cursor, as games do; cursor shapes aren't applied yet.
+- **Scripted input:** `HEMATITE_INPUT="2500:Down,3000:click=600;330"` plays
+  key presses, `move=x;y`, `click=x;y` and `wheel=n` (milliseconds after
+  the window opened, DIPs). With `HEMATITE_SCREENSHOT` it gives repeatable
+  checks without a person at the keyboard.
 
 ### Audio (`audio.rs`)
 
@@ -542,8 +549,8 @@ title runs, it can do anything your user account can.
   exception, so titles can't catch their own crashes yet.
 - SEH epilogue detection is missing, which only matters for asynchronous
   exceptions. `longjmp` doesn't run unwind handlers.
-- No Direct3D yet; GL ES titles render. No mouse/pointer input, rumble or
-  battery levels. XAudio2 has no effects, filters or submix routing, and
+- No Direct3D yet; GL ES titles render. No rumble, battery levels or
+  cursor shapes. XAudio2 has no effects, filters or submix routing, and
   WASAPI isn't implemented.
 - Guest DLLs are never unloaded, and there's no `DLL_PROCESS_DETACH` or
   `DLL_THREAD_DETACH` yet.

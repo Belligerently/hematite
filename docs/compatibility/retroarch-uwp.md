@@ -29,6 +29,7 @@ distributed by the libretro project. Hematite never redistributes it.
 | After keyboard and gamepad input | 355 / 463 (77%) | **The menu is usable from the keyboard** (arrows, Enter, Backspace...), checked with scripted presses: Down + Enter opens Load Content. Controllers go through XInput on Linux gamepads (not tried with a real controller yet). Still silent. |
 | After XAudio2 | 355 / 463 (77%) | **Audio works.** RetroArch's XAudio2 driver starts ("using 64 ms latency") and its stream shows up in PipeWire as "Hematite: RetroArch". |
 | After Winsock | 380 / 463 (82%) | All 25 `WS2_32` imports work (Online Updater, netplay). Left in networking: `IPHLPAPI` (adapter list, LAN netplay discovery). |
+| After mouse input | 380 / 463 (82%) | The menu works with the mouse too: a scripted click on Online Updater opens it, and RetroArch draws its cursor where the pointer is. Checked on X11 (inside gamescope) as well as Wayland. |
 
 Next: cores and content (loading a core DLL from the package, then a game).
 

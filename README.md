@@ -18,7 +18,7 @@
 <p align="center">
   <img src="docs/images/screenshot-retroarch-menu.png" alt="RetroArch's Xbox UWP build showing its main menu, running on Linux under Hematite" width="80%">
   <br>
-  <sub>RetroArch's Xbox/UWP build running on Linux: its own window, menu, keyboard, gamepads and sound, all through Hematite.</sub>
+  <sub>RetroArch's Xbox/UWP build running on Linux: its own window, menu, keyboard, mouse, gamepads and sound, all through Hematite.</sub>
 </p>
 
 <p align="center">
@@ -73,7 +73,7 @@ shows exactly what each title needs and what's still missing.
 | WinRT core, C++/CX runtime, WinRT classes (app data, package, device info) | 🚧 In progress |
 | UWP app model (`CoreApplication`, windows) | ✅ Working |
 | GL ES graphics (titles that ship ANGLE) | ✅ Working |
-| Keyboard and gamepad input, XAudio2 audio, networking (Winsock) | ✅ Working |
+| Keyboard, mouse and gamepad input, XAudio2 audio, networking (Winsock) | ✅ Working |
 | Direct3D 11 → Vulkan, loading emulator cores and games | ⏳ Next |
 | Retail games | 🔬 Research |
 

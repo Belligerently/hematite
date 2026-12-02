@@ -346,6 +346,54 @@ const IID_ICHARACTERRECEIVEDEVENTARGS: Guid = guid(
     0x4bcc,
     [0xbd, 0x33, 0x04, 0xe6, 0x3f, 0x42, 0x90, 0x2e],
 );
+const IID_IPOINTEREVENTARGS: Guid = guid(
+    0x920d9cb1,
+    0xa5fc,
+    0x4a21,
+    [0x8c, 0x09, 0x49, 0xdf, 0xe6, 0xff, 0xe2, 0x5f],
+);
+const IID_IPOINTERPOINT: Guid = guid(
+    0xe995317d,
+    0x7296,
+    0x42d9,
+    [0x82, 0x33, 0xc5, 0xbe, 0x73, 0xb7, 0x4a, 0x4a],
+);
+const IID_IPOINTERPOINTPROPERTIES: Guid = guid(
+    0xc79d8a4b,
+    0xc163,
+    0x4ee7,
+    [0x80, 0x3f, 0x67, 0xce, 0x79, 0xf9, 0x97, 0x2d],
+);
+const IID_IPOINTERPOINTPROPERTIES2: Guid = guid(
+    0x22c3433a,
+    0xc83b,
+    0x41c0,
+    [0xa2, 0x96, 0x5e, 0x23, 0x2d, 0x64, 0xd6, 0xaf],
+);
+const IID_IPOINTERDEVICE: Guid = guid(
+    0x93c9bafc,
+    0xebcb,
+    0x467e,
+    [0x82, 0xc6, 0x27, 0x6f, 0xea, 0xe3, 0x6b, 0x5a],
+);
+const IID_IPOINTERDEVICE2: Guid = guid(
+    0xf8a6d2a0,
+    0xc484,
+    0x489f,
+    [0xae, 0x3e, 0x30, 0xd2, 0xee, 0x1f, 0xfd, 0x3e],
+);
+const IID_ICORECURSOR: Guid = guid(
+    0x96893acf,
+    0x111d,
+    0x442c,
+    [0x8a, 0x77, 0xb8, 0x79, 0x92, 0xf8, 0xe2, 0xd6],
+);
+const IID_ICORECURSORFACTORY: Guid = guid(
+    0xf6359621,
+    0xa79d,
+    0x4ed3,
+    [0x8c, 0x32, 0xa9, 0xef, 0x9d, 0x6b, 0x76, 0xa4],
+);
 const IID_ICOREACCELERATORKEYS: Guid = guid(
     0x9ffdf7f5,
     0xb8c9,
@@ -921,8 +969,8 @@ fn core_window() -> u64 {
                         .f("put_FlowDirection", p!(put_flow_direction))
                         .f("get_IsInputEnabled", p!(get_input_enabled))
                         .f("put_IsInputEnabled", p!(put_input_enabled))
-                        .trap("get_PointerCursor")
-                        .f("put_PointerCursor", p!(ok_noop1))
+                        .f("get_PointerCursor", p!(get_pointer_cursor))
+                        .f("put_PointerCursor", p!(put_pointer_cursor))
                         .f("get_PointerPosition", p!(pointer_position))
                         .f("get_Visible", p!(window_visible))
                         .f("Activate", p!(window_activate))
@@ -1015,11 +1063,13 @@ unsafe extern "win64" fn put_input_enabled(_this: u64, v: u8) -> HRESULT {
     S_OK
 }
 
+/// The last pointer position (DIPs; the client area is at the origin).
 unsafe extern "win64" fn pointer_position(_this: u64, out: *mut [f32; 2]) -> HRESULT {
     if out.is_null() {
         return E_POINTER;
     }
-    *out = [0.0, 0.0];
+    let (x, y) = *POINTER_POS.lock().unwrap_or_else(|e| e.into_inner());
+    *out = [x, y];
     S_OK
 }
 
@@ -1958,6 +2008,467 @@ unsafe extern "win64" fn open_package_catalog(_this: u64, out: *mut u64) -> HRES
     ref_out(out, catalog)
 }
 
+// ------------------------------------------------------------------ pointers
+
+static POINTER_POS: Mutex<(f32, f32)> = Mutex::new((0.0, 0.0));
+static POINTER_FRAME: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Everything a `PointerPoint` and its properties report.
+#[derive(Clone, Copy)]
+struct PointData {
+    pos: (f32, f32),
+    id: u32,
+    frame: u32,
+    /// Microseconds.
+    timestamp: u64,
+    in_contact: bool,
+    buttons: u8,
+    wheel: i32,
+    horizontal: bool,
+    /// `PointerUpdateKind`.
+    update: u32,
+    touch: bool,
+}
+
+/// `PointerDeviceType`: Touch 0, Pen 1, Mouse 2.
+fn pointer_device(touch: bool) -> u64 {
+    static DEVICES: OnceLock<(u64, u64)> = OnceLock::new();
+    static CLASS: OnceLock<ClassInfo> = OnceLock::new();
+    let (mouse, touchscreen) = *DEVICES.get_or_init(|| {
+        let class = com::class_info(&CLASS, || Class {
+            name: "Windows.Devices.Input.PointerDevice",
+            interfaces: vec![
+                iface(
+                    "IPointerDevice",
+                    IID_IPOINTERDEVICE,
+                    Methods::new()
+                        .f("get_PointerDeviceType", p!(device_type))
+                        .f("get_IsIntegrated", p!(device_is_touch))
+                        .f("get_MaxContacts", p!(device_max_contacts))
+                        .f("get_PhysicalDeviceRect", p!(window_bounds))
+                        .f("get_ScreenRect", p!(window_bounds))
+                        .trap("get_SupportedUsages"),
+                ),
+                iface(
+                    "IPointerDevice2",
+                    IID_IPOINTERDEVICE2,
+                    Methods::new().f("get_MaxPointersWithZDistance", p!(zero_u32)),
+                ),
+            ],
+        });
+        (com::create(class, false), com::create(class, true))
+    });
+    if touch {
+        touchscreen
+    } else {
+        mouse
+    }
+}
+
+unsafe extern "win64" fn device_type(this: u64, out: *mut u32) -> HRESULT {
+    u32_out(out, if *com::data::<bool>(this) { 0 } else { 2 })
+}
+
+unsafe extern "win64" fn device_is_touch(this: u64, out: *mut u8) -> HRESULT {
+    bool_out(out, *com::data::<bool>(this))
+}
+
+unsafe extern "win64" fn device_max_contacts(this: u64, out: *mut u32) -> HRESULT {
+    u32_out(out, if *com::data::<bool>(this) { 10 } else { 1 })
+}
+
+fn new_pointer_point(data: PointData) -> u64 {
+    static CLASS: OnceLock<ClassInfo> = OnceLock::new();
+    let class = com::class_info(&CLASS, || Class {
+        name: "Windows.UI.Input.PointerPoint",
+        interfaces: vec![iface(
+            "IPointerPoint",
+            IID_IPOINTERPOINT,
+            Methods::new()
+                .f("get_PointerDevice", p!(point_device))
+                .f("get_Position", p!(point_position))
+                .f("get_RawPosition", p!(point_position))
+                .f("get_PointerId", p!(point_id))
+                .f("get_FrameId", p!(point_frame))
+                .f("get_Timestamp", p!(point_timestamp))
+                .f("get_IsInContact", p!(point_in_contact))
+                .f("get_Properties", p!(point_properties)),
+        )],
+    });
+    com::create(class, data)
+}
+
+unsafe fn point<'a>(this: u64) -> &'a PointData {
+    com::data::<PointData>(this)
+}
+
+unsafe extern "win64" fn point_device(this: u64, out: *mut u64) -> HRESULT {
+    ref_out(out, pointer_device(point(this).touch))
+}
+
+unsafe extern "win64" fn point_position(this: u64, out: *mut [f32; 2]) -> HRESULT {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    let (x, y) = point(this).pos;
+    *out = [x, y];
+    S_OK
+}
+
+unsafe extern "win64" fn point_id(this: u64, out: *mut u32) -> HRESULT {
+    u32_out(out, point(this).id)
+}
+
+unsafe extern "win64" fn point_frame(this: u64, out: *mut u32) -> HRESULT {
+    u32_out(out, point(this).frame)
+}
+
+unsafe extern "win64" fn point_timestamp(this: u64, out: *mut u64) -> HRESULT {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    *out = point(this).timestamp;
+    S_OK
+}
+
+unsafe extern "win64" fn point_in_contact(this: u64, out: *mut u8) -> HRESULT {
+    bool_out(out, point(this).in_contact)
+}
+
+unsafe extern "win64" fn point_properties(this: u64, out: *mut u64) -> HRESULT {
+    static CLASS: OnceLock<ClassInfo> = OnceLock::new();
+    if out.is_null() {
+        return E_POINTER;
+    }
+    let class = com::class_info(&CLASS, || Class {
+        name: "Windows.UI.Input.PointerPointProperties",
+        interfaces: vec![
+            iface(
+                "IPointerPointProperties",
+                IID_IPOINTERPOINTPROPERTIES,
+                Methods::new()
+                    .f("get_Pressure", p!(prop_pressure))
+                    .f("get_IsInverted", p!(false_out))
+                    .f("get_IsEraser", p!(false_out))
+                    .f("get_Orientation", p!(prop_zero_f32))
+                    .f("get_XTilt", p!(prop_zero_f32))
+                    .f("get_YTilt", p!(prop_zero_f32))
+                    .f("get_Twist", p!(prop_zero_f32))
+                    .f("get_ContactRect", p!(prop_contact_rect))
+                    .f("get_ContactRectRaw", p!(prop_contact_rect))
+                    .f("get_TouchConfidence", p!(true_out))
+                    .f("get_IsLeftButtonPressed", p!(prop_left))
+                    .f("get_IsRightButtonPressed", p!(prop_right))
+                    .f("get_IsMiddleButtonPressed", p!(prop_middle))
+                    .f("get_MouseWheelDelta", p!(prop_wheel))
+                    .f("get_IsHorizontalMouseWheel", p!(prop_horizontal))
+                    .f("get_IsPrimary", p!(true_out))
+                    .f("get_IsInRange", p!(true_out))
+                    .f("get_IsCanceled", p!(false_out))
+                    .f("get_IsBarrelButtonPressed", p!(false_out))
+                    .f("get_IsXButton1Pressed", p!(prop_x1))
+                    .f("get_IsXButton2Pressed", p!(prop_x2))
+                    .f("get_PointerUpdateKind", p!(prop_update_kind))
+                    .f("HasUsage", p!(prop_has_usage))
+                    .f("GetUsageValue", p!(prop_usage_value)),
+            ),
+            iface(
+                "IPointerPointProperties2",
+                IID_IPOINTERPOINTPROPERTIES2,
+                Methods::new().f("get_ZDistance", p!(null_out)),
+            ),
+        ],
+    });
+    *out = com::create(class, *point(this));
+    S_OK
+}
+
+unsafe extern "win64" fn prop_pressure(this: u64, out: *mut f32) -> HRESULT {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    *out = if point(this).in_contact { 0.5 } else { 0.0 };
+    S_OK
+}
+
+unsafe extern "win64" fn prop_zero_f32(_this: u64, out: *mut f32) -> HRESULT {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    *out = 0.0;
+    S_OK
+}
+
+unsafe extern "win64" fn prop_contact_rect(this: u64, out: *mut [f32; 4]) -> HRESULT {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    let (x, y) = point(this).pos;
+    *out = [x, y, 1.0, 1.0];
+    S_OK
+}
+
+unsafe fn button(this: u64, bit: u8, out: *mut u8) -> HRESULT {
+    bool_out(out, point(this).buttons & bit != 0)
+}
+
+unsafe extern "win64" fn prop_left(this: u64, out: *mut u8) -> HRESULT {
+    button(this, window::buttons::LEFT, out)
+}
+
+unsafe extern "win64" fn prop_right(this: u64, out: *mut u8) -> HRESULT {
+    button(this, window::buttons::RIGHT, out)
+}
+
+unsafe extern "win64" fn prop_middle(this: u64, out: *mut u8) -> HRESULT {
+    button(this, window::buttons::MIDDLE, out)
+}
+
+unsafe extern "win64" fn prop_x1(this: u64, out: *mut u8) -> HRESULT {
+    button(this, window::buttons::X1, out)
+}
+
+unsafe extern "win64" fn prop_x2(this: u64, out: *mut u8) -> HRESULT {
+    button(this, window::buttons::X2, out)
+}
+
+unsafe extern "win64" fn prop_wheel(this: u64, out: *mut i32) -> HRESULT {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    *out = point(this).wheel;
+    S_OK
+}
+
+unsafe extern "win64" fn prop_horizontal(this: u64, out: *mut u8) -> HRESULT {
+    bool_out(out, point(this).horizontal)
+}
+
+unsafe extern "win64" fn prop_update_kind(this: u64, out: *mut u32) -> HRESULT {
+    u32_out(out, point(this).update)
+}
+
+unsafe extern "win64" fn prop_has_usage(_this: u64, _page: u32, _id: u32, out: *mut u8) -> HRESULT {
+    bool_out(out, false)
+}
+
+unsafe extern "win64" fn prop_usage_value(_this: u64, _page: u32, _id: u32, out: *mut i32) -> HRESULT {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    *out = 0;
+    S_OK
+}
+
+/// Data of `PointerEventArgs`: holds a reference to its point.
+struct PointerArgs {
+    handled: AtomicBool,
+    point: u64,
+    modifiers: u32,
+}
+
+impl Drop for PointerArgs {
+    fn drop(&mut self) {
+        unsafe { com::release(self.point) };
+    }
+}
+
+unsafe extern "win64" fn pargs_current_point(this: u64, out: *mut u64) -> HRESULT {
+    ref_out(out, com::data::<PointerArgs>(this).point)
+}
+
+unsafe extern "win64" fn pargs_modifiers(this: u64, out: *mut u32) -> HRESULT {
+    u32_out(out, com::data::<PointerArgs>(this).modifiers)
+}
+
+unsafe extern "win64" fn pargs_get_handled(this: u64, out: *mut u8) -> HRESULT {
+    bool_out(out, com::data::<PointerArgs>(this).handled.load(Ordering::Relaxed))
+}
+
+unsafe extern "win64" fn pargs_put_handled(this: u64, v: u8) -> HRESULT {
+    com::data::<PointerArgs>(this).handled.store(v != 0, Ordering::Relaxed);
+    S_OK
+}
+
+/// `VirtualKeyModifiers` from the keys held: Control 1, Menu 2, Shift 4, Windows 8.
+fn key_modifiers() -> u32 {
+    u32::from(key_down(0x11))
+        | u32::from(key_down(0x12)) << 1
+        | u32::from(key_down(0x10)) << 2
+        | u32::from(key_down(0x5B) || key_down(0x5C)) << 3
+}
+
+/// Deliver a mouse or touch event as `PointerPressed`/`Moved`/... on the window.
+unsafe fn deliver_pointer(p: window::Pointer) {
+    static CLASS: OnceLock<ClassInfo> = OnceLock::new();
+    static START: OnceLock<std::time::Instant> = OnceLock::new();
+    let pos = {
+        let mut last = POINTER_POS.lock().unwrap_or_else(|e| e.into_inner());
+        if p.x >= 0.0 && p.y >= 0.0 {
+            *last = (p.x, p.y);
+        }
+        *last
+    };
+    use window::{buttons, PointerKind};
+    let update = match (p.kind, p.changed) {
+        (PointerKind::Pressed, b) | (PointerKind::Released, b) => {
+            let base = match b {
+                buttons::LEFT => 1,
+                buttons::RIGHT => 3,
+                buttons::MIDDLE => 5,
+                buttons::X1 => 7,
+                buttons::X2 => 9,
+                _ => 0,
+            };
+            if base != 0 && p.kind == PointerKind::Released {
+                base + 1
+            } else {
+                base
+            }
+        }
+        _ => 0,
+    };
+    let data = PointData {
+        pos,
+        id: p.id,
+        frame: POINTER_FRAME.fetch_add(1, Ordering::Relaxed),
+        timestamp: START.get_or_init(std::time::Instant::now).elapsed().as_micros() as u64,
+        in_contact: p.buttons != 0,
+        buttons: p.buttons,
+        wheel: p.wheel,
+        horizontal: p.horizontal,
+        update,
+        touch: p.touch,
+    };
+    let class = com::class_info(&CLASS, || Class {
+        name: "Windows.UI.Core.PointerEventArgs",
+        interfaces: vec![
+            iface(
+                "IPointerEventArgs",
+                IID_IPOINTEREVENTARGS,
+                Methods::new()
+                    .f("get_CurrentPoint", p!(pargs_current_point))
+                    .f("get_KeyModifiers", p!(pargs_modifiers))
+                    .trap("GetIntermediatePoints"),
+            ),
+            iface(
+                "ICoreWindowEventArgs",
+                IID_ICOREWINDOWEVENTARGS,
+                Methods::new()
+                    .f("get_Handled", p!(pargs_get_handled))
+                    .f("put_Handled", p!(pargs_put_handled)),
+            ),
+        ],
+    });
+    let args = com::create(
+        class,
+        PointerArgs {
+            handled: AtomicBool::new(false),
+            point: new_pointer_point(data),
+            modifiers: key_modifiers(),
+        },
+    );
+    let event = match p.kind {
+        PointerKind::Entered => ev::POINTER_ENTERED,
+        PointerKind::Exited => ev::POINTER_EXITED,
+        PointerKind::Moved => ev::POINTER_MOVED,
+        PointerKind::Pressed => ev::POINTER_PRESSED,
+        PointerKind::Released => ev::POINTER_RELEASED,
+        PointerKind::Wheel => ev::POINTER_WHEEL_CHANGED,
+    };
+    fire(event, core_window(), args);
+    com::release(args);
+}
+
+// ------------------------------------------------------------------ CoreCursor
+
+/// `CoreCursorType` and resource id of a cursor.
+#[derive(Clone, Copy, PartialEq)]
+struct Cursor {
+    kind: u32,
+    id: u32,
+}
+
+fn new_cursor(c: Cursor) -> u64 {
+    static CLASS: OnceLock<ClassInfo> = OnceLock::new();
+    let class = com::class_info(&CLASS, || Class {
+        name: "Windows.UI.Core.CoreCursor",
+        interfaces: vec![iface(
+            "ICoreCursor",
+            IID_ICORECURSOR,
+            Methods::new().f("get_Id", p!(cursor_id)).f("get_Type", p!(cursor_type)),
+        )],
+    });
+    com::create(class, c)
+}
+
+unsafe extern "win64" fn cursor_id(this: u64, out: *mut u32) -> HRESULT {
+    u32_out(out, com::data::<Cursor>(this).id)
+}
+
+unsafe extern "win64" fn cursor_type(this: u64, out: *mut u32) -> HRESULT {
+    u32_out(out, com::data::<Cursor>(this).kind)
+}
+
+pub(crate) fn core_cursor_factory() -> u64 {
+    static CLASS: OnceLock<ClassInfo> = OnceLock::new();
+    let class = com::class_info(&CLASS, || Class {
+        name: "Windows.UI.Core.CoreCursor",
+        interfaces: vec![
+            iface(
+                "IActivationFactory",
+                com::IID_IACTIVATIONFACTORY,
+                Methods::new().f("ActivateInstance", p!(com::not_activatable)),
+            ),
+            iface(
+                "ICoreCursorFactory",
+                IID_ICORECURSORFACTORY,
+                Methods::new().f("CreateCursor", p!(create_cursor)),
+            ),
+        ],
+    });
+    com::create(class, ())
+}
+
+unsafe extern "win64" fn create_cursor(_this: u64, kind: u32, id: u32, out: *mut u64) -> HRESULT {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    *out = new_cursor(Cursor { kind, id });
+    S_OK
+}
+
+/// The window's cursor: the arrow (type 1) until the title changes it;
+/// `None` means hidden.
+static CURSOR: Mutex<Option<Cursor>> = Mutex::new(Some(Cursor { kind: 1, id: 0 }));
+
+unsafe extern "win64" fn get_pointer_cursor(_this: u64, out: *mut u64) -> HRESULT {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    *out = CURSOR.lock().unwrap_or_else(|e| e.into_inner()).map_or(0, new_cursor);
+    S_OK
+}
+
+/// `put_PointerCursor(cursor)`: null hides the cursor. Cursor shapes aren't
+/// applied yet; any cursor shows the host's default.
+unsafe extern "win64" fn put_pointer_cursor(_this: u64, cursor: u64) -> HRESULT {
+    let c = if cursor == 0 {
+        None
+    } else {
+        let mut t = 1u32;
+        let mut id = 0u32;
+        let get_type: unsafe extern "win64" fn(u64, *mut u32) -> HRESULT = std::mem::transmute(method(cursor, 7));
+        let get_id: unsafe extern "win64" fn(u64, *mut u32) -> HRESULT = std::mem::transmute(method(cursor, 6));
+        get_type(cursor, &mut t);
+        get_id(cursor, &mut id);
+        Some(Cursor { kind: t, id })
+    };
+    *CURSOR.lock().unwrap_or_else(|e| e.into_inner()) = c;
+    window::set_cursor_visible(c.is_some());
+    S_OK
+}
+
 // ------------------------------------------------------------------ CoreDispatcher
 
 fn dispatcher() -> u64 {
@@ -2095,6 +2606,7 @@ unsafe extern "win64" fn process_events(_this: u64, option: u32) -> HRESULT {
                 window::Event::Focused(f) => fire_window_activated(f),
                 window::Event::Key { key, down, repeat } => deliver_key(key, down, repeat),
                 window::Event::Char(unit) => deliver_char(unit),
+                window::Event::Pointer(p) => deliver_pointer(p),
             }
         }
         if option != PROCESS_UNTIL_QUIT || state().closed {

@@ -190,7 +190,7 @@ a plausible success value and leave a comment explaining why.
 | `HEMATITE_DEVICE_FAMILY=Windows.Desktop` | Tell the title it runs on a Windows PC (default: Xbox); `run --desktop` and the title settings set it |
 | `HEMATITE_AUDIO=off` | Mix audio silently (no audio server needed); `run --mute` sets it |
 | `HEMATITE_SCREENSHOT=frame.ppm` | Save a GL title's frame 3 s after its first (`HEMATITE_SCREENSHOT_MS` to change), and print the frame rate |
-| `HEMATITE_INPUT="2500:Down,3000:Enter"` | Play key presses, in milliseconds after the window opens |
+| `HEMATITE_INPUT="2500:Down,3000:click=600;330"` | Play input after the window opens (ms): key names, `move=x;y`, `click=x;y`, `wheel=n` (DIPs) |
 | `HEMATITE_GUI_SCREENSHOT=out.ppm` | Render a GUI page, save a screenshot and exit |
 | `HEMATITE_GUI_PAGE=library\|title\|console\|settings` | Page for the screenshot |
 | `HEMATITE_GUI_SELECT=<name>` | Select the first title whose name contains this |

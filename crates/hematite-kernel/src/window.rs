@@ -38,15 +38,120 @@ pub(crate) enum Event {
     },
     /// Text typed (a UTF-16 unit per event, as `CharacterReceived` wants).
     Char(u32),
+    Pointer(Pointer),
 }
 
-/// `HEMATITE_INPUT="2000:Down,2500:Enter"`: key presses to play, in
-/// milliseconds after the window opened (each held for 60 ms). For testing
-/// titles without someone at the keyboard.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum PointerKind {
+    Entered,
+    Exited,
+    Moved,
+    Pressed,
+    Released,
+    Wheel,
+}
+
+/// Mouse buttons held (`Pointer::buttons`).
+pub(crate) mod buttons {
+    pub const LEFT: u8 = 1;
+    pub const RIGHT: u8 = 2;
+    pub const MIDDLE: u8 = 4;
+    pub const X1: u8 = 8;
+    pub const X2: u8 = 16;
+}
+
+/// A mouse or touch event, in DIPs from the client area's top left.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Pointer {
+    pub kind: PointerKind,
+    pub x: f32,
+    pub y: f32,
+    /// Buttons held after this event.
+    pub buttons: u8,
+    /// The button that changed (for Pressed/Released).
+    pub changed: u8,
+    /// Wheel movement in Windows units (120 per notch).
+    pub wheel: i32,
+    pub horizontal: bool,
+    pub touch: bool,
+    pub id: u32,
+}
+
+/// `HEMATITE_INPUT="2000:Down,2500:Enter,3000:click=460;330"`: input to
+/// play, in milliseconds after the window opened. Steps are key names (held
+/// for 60 ms), `move=x;y`, `click=x;y` (left button, held 60 ms) and
+/// `wheel=n` (notches; negative scrolls down), with coordinates in DIPs. For
+/// testing titles without someone at the keyboard.
 struct Script {
     start: Instant,
-    /// (when, key, down), in time order.
-    steps: Vec<(Duration, WinKey, bool)>,
+    /// (when, events), in time order.
+    steps: Vec<(Duration, Vec<Event>)>,
+}
+
+/// One step's events at `ms` (and `ms + 60` for releases).
+fn script_step(ms: u64, step: &str) -> Option<Vec<(u64, Vec<Event>)>> {
+    let pointer = |kind, x, y, buttons, changed, wheel| {
+        Event::Pointer(Pointer {
+            kind,
+            x,
+            y,
+            buttons,
+            changed,
+            wheel,
+            horizontal: false,
+            touch: false,
+            id: 1,
+        })
+    };
+    let xy = |v: &str| -> Option<(f32, f32)> {
+        let (x, y) = v.split_once(';')?;
+        Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+    };
+    if let Some(v) = step.strip_prefix("move=") {
+        let (x, y) = xy(v)?;
+        return Some(vec![(ms, vec![pointer(PointerKind::Moved, x, y, 0, 0, 0)])]);
+    }
+    if let Some(v) = step.strip_prefix("click=") {
+        let (x, y) = xy(v)?;
+        let l = buttons::LEFT;
+        return Some(vec![
+            (
+                ms,
+                vec![
+                    pointer(PointerKind::Moved, x, y, 0, 0, 0),
+                    pointer(PointerKind::Pressed, x, y, l, l, 0),
+                ],
+            ),
+            (ms + 60, vec![pointer(PointerKind::Released, x, y, 0, l, 0)]),
+        ]);
+    }
+    if let Some(v) = step.strip_prefix("wheel=") {
+        let notches: i32 = v.trim().parse().ok()?;
+        return Some(vec![(
+            ms,
+            vec![pointer(PointerKind::Wheel, -1.0, -1.0, 0, 0, notches * 120)],
+        )]);
+    }
+    let key = keys::from_name(step)?;
+    let mut down = vec![Event::Key {
+        key,
+        down: true,
+        repeat: false,
+    }];
+    if let Some(c) = typed_char(key) {
+        down.push(Event::Char(c));
+    }
+    Some(vec![
+        (ms, down),
+        (
+            ms + 60,
+            vec![Event::Key {
+                key,
+                down: false,
+                repeat: false,
+            }],
+        ),
+    ])
 }
 
 impl Script {
@@ -56,13 +161,10 @@ impl Script {
         for item in spec.split(',').map(str::trim).filter(|s| !s.is_empty()) {
             let parsed = item
                 .split_once(':')
-                .and_then(|(t, k)| Some((t.trim().parse::<u64>().ok()?, keys::from_name(k.trim())?)));
+                .and_then(|(t, s)| script_step(t.trim().parse::<u64>().ok()?, s.trim()));
             match parsed {
-                Some((ms, key)) => {
-                    steps.push((Duration::from_millis(ms), key, true));
-                    steps.push((Duration::from_millis(ms + 60), key, false));
-                }
-                None => eprintln!("hematite: HEMATITE_INPUT: can't read {item:?} (want ms:Key)"),
+                Some(events) => steps.extend(events.into_iter().map(|(ms, e)| (Duration::from_millis(ms), e))),
+                None => eprintln!("hematite: HEMATITE_INPUT: can't read {item:?} (want ms:Key or ms:click=x;y)"),
             }
         }
         steps.sort_by_key(|s| s.0);
@@ -75,22 +177,7 @@ impl Script {
     fn due(&mut self) -> Vec<Event> {
         let now = self.start.elapsed();
         let n = self.steps.iter().take_while(|s| s.0 <= now).count();
-        self.steps
-            .drain(..n)
-            .flat_map(|(_, key, down)| {
-                let mut v = vec![Event::Key {
-                    key,
-                    down,
-                    repeat: false,
-                }];
-                if down {
-                    if let Some(c) = typed_char(key) {
-                        v.push(Event::Char(c));
-                    }
-                }
-                v
-            })
-            .collect()
+        self.steps.drain(..n).flat_map(|(_, e)| e).collect()
     }
 }
 
@@ -107,6 +194,25 @@ struct Host {
     title: String,
     window: Option<Window>,
     events: Vec<Event>,
+    /// Last cursor position (DIPs) and the mouse buttons held.
+    cursor: (f32, f32),
+    buttons: u8,
+}
+
+impl Host {
+    fn pointer(&mut self, kind: PointerKind, changed: u8, wheel: i32, horizontal: bool) {
+        self.events.push(Event::Pointer(Pointer {
+            kind,
+            x: self.cursor.0,
+            y: self.cursor.1,
+            buttons: self.buttons,
+            changed,
+            wheel,
+            horizontal,
+            touch: false,
+            id: 1,
+        }));
+    }
 }
 
 impl ApplicationHandler for Host {
@@ -150,6 +256,75 @@ impl ApplicationHandler for Host {
                     }
                 }
             }
+            WindowEvent::CursorMoved { position, .. } => {
+                let p = position.to_logical::<f64>(scale);
+                self.cursor = (p.x as f32, p.y as f32);
+                self.pointer(PointerKind::Moved, 0, 0, false);
+            }
+            WindowEvent::CursorEntered { .. } => self.pointer(PointerKind::Entered, 0, 0, false),
+            WindowEvent::CursorLeft { .. } => self.pointer(PointerKind::Exited, 0, 0, false),
+            WindowEvent::MouseInput { state, button, .. } => {
+                use winit::event::MouseButton;
+                let bit = match button {
+                    MouseButton::Left => buttons::LEFT,
+                    MouseButton::Right => buttons::RIGHT,
+                    MouseButton::Middle => buttons::MIDDLE,
+                    MouseButton::Back => buttons::X1,
+                    MouseButton::Forward => buttons::X2,
+                    MouseButton::Other(_) => return,
+                };
+                let pressed = state == ElementState::Pressed;
+                if pressed {
+                    self.buttons |= bit;
+                } else {
+                    self.buttons &= !bit;
+                }
+                let kind = if pressed {
+                    PointerKind::Pressed
+                } else {
+                    PointerKind::Released
+                };
+                self.pointer(kind, bit, 0, false);
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                use winit::event::MouseScrollDelta;
+                let (dx, dy) = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => ((x * 120.0) as i32, (y * 120.0) as i32),
+                    MouseScrollDelta::PixelDelta(p) => (p.x as i32, p.y as i32),
+                };
+                if dy != 0 {
+                    self.pointer(PointerKind::Wheel, 0, dy, false);
+                }
+                if dx != 0 {
+                    self.pointer(PointerKind::Wheel, 0, dx, true);
+                }
+            }
+            WindowEvent::Touch(t) => {
+                use winit::event::TouchPhase;
+                let p = t.location.to_logical::<f64>(scale);
+                let kind = match t.phase {
+                    TouchPhase::Started => PointerKind::Pressed,
+                    TouchPhase::Moved => PointerKind::Moved,
+                    TouchPhase::Ended | TouchPhase::Cancelled => PointerKind::Released,
+                };
+                let held = if kind == PointerKind::Released {
+                    0
+                } else {
+                    buttons::LEFT
+                };
+                self.events.push(Event::Pointer(Pointer {
+                    kind,
+                    x: p.x as f32,
+                    y: p.y as f32,
+                    buttons: held,
+                    changed: buttons::LEFT,
+                    wheel: 0,
+                    horizontal: false,
+                    touch: true,
+                    // Pointer ids for touch start above the mouse's.
+                    id: 2 + t.id as u32,
+                }));
+            }
             _ => {}
         }
     }
@@ -187,6 +362,8 @@ pub(crate) fn open(title: &str) -> bool {
                 title: title.to_string(),
                 window: None,
                 events: Vec::new(),
+                cursor: (0.0, 0.0),
+                buttons: 0,
             },
             script: Script::from_env(),
         };
@@ -312,6 +489,15 @@ pub(crate) fn native() -> Option<Native> {
     })
 }
 
+/// Show or hide the mouse cursor over the window (`CoreWindow::PointerCursor`).
+pub(crate) fn set_cursor_visible(visible: bool) {
+    STATE.with(|s| {
+        if let Some(w) = s.borrow().as_ref().and_then(|st| st.host.window.as_ref()) {
+            w.set_cursor_visible(visible);
+        }
+    })
+}
+
 /// Close the window (the title called `CoreWindow::Close` or is exiting).
 pub(crate) fn close() {
     STATE.with(|s| {
@@ -319,4 +505,27 @@ pub(crate) fn close() {
             st.host.window = None;
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn script_steps() {
+        let click = script_step(100, "click=12.5;30").unwrap();
+        assert_eq!(click.len(), 2);
+        assert_eq!(click[1].0, 160);
+        let Event::Pointer(p) = click[0].1[1] else { panic!() };
+        assert_eq!(
+            (p.kind, p.x, p.y, p.buttons),
+            (PointerKind::Pressed, 12.5, 30.0, buttons::LEFT)
+        );
+        let wheel = script_step(0, "wheel=-2").unwrap();
+        let Event::Pointer(w) = wheel[0].1[0] else { panic!() };
+        assert_eq!(w.wheel, -240);
+        let key = script_step(0, "Enter").unwrap();
+        assert_eq!(key[0].1.len(), 2, "Enter also types a character");
+        assert!(script_step(0, "click=nope").is_none());
+    }
 }

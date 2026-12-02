@@ -348,6 +348,7 @@ pub(crate) fn activation_factory(name: &str) -> Option<u64> {
         "Windows.System.Profile.AnalyticsInfo" => Some(crate::sysinfo::analytics_info_factory()),
         "Windows.ApplicationModel.Core.CoreApplication" => Some(crate::appmodel::core_application_factory()),
         "Windows.UI.Core.CoreWindow" => Some(crate::appmodel::core_window_factory()),
+        "Windows.UI.Core.CoreCursor" => Some(crate::appmodel::core_cursor_factory()),
         "Windows.Graphics.Display.DisplayInformation" => Some(crate::appmodel::display_information_factory()),
         "Windows.UI.Core.SystemNavigationManager" => Some(crate::appmodel::system_navigation_manager_factory()),
         "Windows.ApplicationModel.PackageCatalog" => Some(crate::appmodel::package_catalog_factory()),
