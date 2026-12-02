@@ -606,8 +606,9 @@ title runs, it can do anything your user account can.
   exception, so titles can't catch their own crashes yet.
 - SEH epilogue detection is missing, which only matters for asynchronous
   exceptions. `longjmp` doesn't run unwind handlers.
-- No Direct3D yet; GL ES titles render. No rumble, battery levels or
-  cursor shapes. XAudio2 has no effects, filters or submix routing, and
+- Direct3D 11 has no tessellation or compute shaders, unordered access
+  views, queries or deferred contexts yet, and there's no Direct3D 12. No
+  rumble, battery levels or cursor shapes. XAudio2 has no effects, filters or submix routing, and
   WASAPI isn't implemented.
 - Guest DLLs are never unloaded, and there's no `DLL_PROCESS_DETACH` or
   `DLL_THREAD_DETACH` yet.

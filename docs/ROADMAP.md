@@ -77,8 +77,8 @@ it with Direct3D 11 and reads a controller.
 
 The order below comes from real targets: RetroArch's UWP build (see
 [compatibility/retroarch-uwp.md](compatibility/retroarch-uwp.md), 149/463
-imports at first, 459 now; it draws its menu through GL ES passthrough
-when it runs as a desktop device family), plus a Visual Studio "DirectX 11 App (UWP)" template build once one
+imports at first, 461 now; it runs as an Xbox on its Direct3D 11
+renderer, or through GL ES passthrough as a desktop device family), plus a Visual Studio "DirectX 11 App (UWP)" template build once one
 is available.
 
 1. **WinRT core and the C++/CX runtime.** Done: `HSTRING`, `RoInitialize`,

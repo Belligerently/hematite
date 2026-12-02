@@ -31,17 +31,18 @@
 Hematite runs Xbox One homebrew natively on Linux. The Xbox One's CPU is an
 ordinary x86-64 chip, so instead of emulating a CPU, Hematite loads a title
 straight into a Linux process and re-implements the system libraries it calls
-(the kernel, the C and C++ runtimes, WinRT, the UWP app model, audio, input
-and networking, and soon Direct3D) in Rust.
+(the kernel, the C and C++ runtimes, WinRT, the UWP app model, Direct3D 11,
+audio, input and networking) in Rust.
 
 It's built Linux-first and open source from day one, with a desktop app that
 shows exactly what each title needs and what's still missing.
 
 > [!IMPORTANT]
-> **Hematite is pre-alpha.** It runs test programs and real homebrew
-> (RetroArch's UWP build) as far as a usable menu with sound, but it can't
-> run games yet, and there is no Direct3D support so far. See the
-> [roadmap](docs/ROADMAP.md).
+> **Hematite is pre-alpha.** It runs test programs and real homebrew:
+> RetroArch's Xbox build reaches a usable menu on its own Direct3D 11
+> renderer, with sound, keyboard, mouse and gamepads. Running emulator cores
+> and games inside it is the next step, and retail games aren't supported.
+> See the [roadmap](docs/ROADMAP.md).
 
 ## Features
 
@@ -56,6 +57,9 @@ shows exactly what each title needs and what's still missing.
 - **Transparent compatibility.** Every title page lists the system functions
   it imports and which ones Hematite implements, and runs report any missing
   function they hit.
+- **Graphics, sound and controllers.** Direct3D 11 on Vulkan, with shaders
+  translated to SPIR-V; GL ES for titles that ship ANGLE; XAudio2 through
+  PipeWire; XInput on Linux gamepads.
 - **Windows behavior where it matters.** Threads and synchronization, files,
   memory-mapped files and structured exception handling (C++ exceptions
   included), plus the C runtime, `HSTRING` and more: over 400 system
@@ -78,10 +82,10 @@ shows exactly what each title needs and what's still missing.
 | Loading emulator cores and games | ⏳ Next |
 | Retail games | 🔬 Research |
 
-Real-world progress is tracked per title. RetroArch's UWP build currently
-draws its menu through GL ES passthrough, takes keyboard and gamepad input
-and plays audio, with 459 of its 463 imports
-answered by Hematite (see
+Real-world progress is tracked per title. RetroArch's UWP build runs as an
+Xbox on its Direct3D 11 renderer (or on GL ES as a Windows PC), takes
+keyboard, mouse and gamepad input and plays audio, with 461 of its 463
+imports answered by Hematite; only Direct3D 12 is left (see
 [docs/compatibility/retroarch-uwp.md](docs/compatibility/retroarch-uwp.md)).
 
 ## Getting Hematite
@@ -89,6 +93,9 @@ answered by Hematite (see
 **Download** the latest x86-64 Linux build from
 [Releases](https://github.com/Belligerently/hematite/releases/latest). It
 needs glibc 2.39 or newer (Ubuntu 24.04, Fedora 40, Debian 13 or later).
+Direct3D titles need a GPU with Vulkan 1.3, and titles that compile shaders
+while running (RetroArch does) also need vkd3d's Windows build (Fedora:
+`sudo dnf install mingw64-vkd3d`).
 
 ```sh
 tar xf hematite-*-linux-x86_64.tar.gz
@@ -137,7 +144,8 @@ There's also a command line: `hematite inspect <title>` and
 ## FAQ
 
 **Can it run my games?**
-Not yet. Hematite is pre-alpha: no graphics, audio or controller support yet.
+Not yet. Graphics (Direct3D 11 and GL ES), audio and controllers work, and
+RetroArch's menu runs, but loading emulator cores and games is still ahead.
 Homebrew comes first; retail games are a later research track.
 
 **Do I need an Xbox?**
