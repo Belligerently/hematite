@@ -18,6 +18,10 @@ fn eh_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/homebrew/eh")
 }
 
+fn net_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/homebrew/net")
+}
+
 fn dll_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/homebrew/dll")
 }
@@ -38,7 +42,7 @@ fn build_titles_uncached() -> Option<PathBuf> {
             .output()
             .is_ok_and(|o| o.status.success())
     };
-    let ok = make(&dir) && make(&crt_dir()) && make(&eh_dir()) && make(&dll_dir());
+    let ok = make(&dir) && make(&crt_dir()) && make(&eh_dir()) && make(&dll_dir()) && make(&net_dir());
     if !ok {
         eprintln!("skipping: could not build homebrew titles (is mingw-w64 installed?)");
         return None;
@@ -269,4 +273,10 @@ fn xaudio2_mixes_and_calls_back() {
         "{stdout}\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+#[test]
+fn winsock_over_loopback() {
+    let Some(_) = build_titles() else { return };
+    run_checks_at_both_bases(&net_dir().join("build/net.exe"));
 }

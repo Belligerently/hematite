@@ -26,6 +26,7 @@ mod handles;
 mod input;
 mod kernel32;
 mod keys;
+mod net;
 mod process;
 pub mod seh;
 mod stl;
@@ -178,6 +179,7 @@ pub fn resolve(dll: &str, name: &str) -> Option<ExportAddr> {
         "egl" => gles::resolve_egl(name),
         "dxgi" | "d3d11" => graphics::resolve(name),
         "xaudio" => audio::resolve(name),
+        "ws2_32" | "wsock32" => net::resolve(name),
         "gles" => gles::gl_lookup(name),
         _ => None,
     }
@@ -187,6 +189,7 @@ pub fn resolve(dll: &str, name: &str) -> Option<ExportAddr> {
 pub fn resolve_ordinal(dll: &str, ordinal: u16) -> Option<ExportAddr> {
     match dll_family(dll).as_str() {
         "xaudio" => audio::resolve_ordinal(ordinal),
+        "ws2_32" | "wsock32" => net::resolve_ordinal(ordinal),
         _ => None,
     }
 }

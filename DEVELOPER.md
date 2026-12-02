@@ -80,6 +80,7 @@ them through Hematite:
 | `eh/unhandled.exe` | Unhandled exceptions reach the filter and set the exit code |
 | `msvc-eh/msvc-eh.exe` | C++ exceptions through the Microsoft ABI (built with Clang + lld-link): base-class matching, catch by value/reference/pointer, rethrow, throwing from and inside catch blocks, object lifetimes, threads |
 | `msvc-eh/cx.exe` | The C++/CX runtime as `/ZW` code calls it: WinRT exceptions raised and caught, HRESULT translation, `Heap::Allocate` with control blocks, activation failures, `Rect` properties |
+| `net/net.exe` | Winsock over loopback: TCP and UDP, non-blocking I/O, `WSAPoll`/`select`, options, name resolution, errors, IPv6 |
 | `audio/audio.exe` | XAudio2: engine and voices, buffer callbacks, resampling 44.1 to 48 kHz, voice state (run silently with `HEMATITE_AUDIO=off`) |
 | `dll/main.exe` | Guest DLLs: imported functions and data, ordinals, forwarders, `DllMain`, thread attach, `LoadLibrary`/`GetProcAddress`, C++ exceptions thrown from a DLL |
 
@@ -139,6 +140,7 @@ Most work on Hematite is implementing functions titles import. The loop is:
    | GL ES and EGL on the host (for ANGLE), generated wrappers | `gles.rs`, `gles_gen.rs` (`tools/gen_gles.py`) |
    | DXGI/D3D11 entry points before Direct3D | `graphics.rs` |
    | XAudio2: voices, mixer thread, PulseAudio/PipeWire output | `audio.rs` |
+   | Winsock (`ws2_32`) on Linux sockets | `net.rs` |
    | MSVC C++ exceptions (`_CxxThrowException`, `__CxxFrameHandler3`) | `cxx.rs` |
    | C++ standard library runtime (`msvcp140`) | `stl.rs` |
    | C runtime (`msvcrt`, `ucrtbase`, `api-ms-win-crt-*`, `vcruntime140*`) | `crt/` |

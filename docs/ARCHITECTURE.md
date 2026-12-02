@@ -437,6 +437,25 @@ callbacks are plain vtables, and XAudio2's structures are byte-packed.
   or with `HEMATITE_AUDIO=off` (the tests use it), the mixer runs on a
   10 ms timer, so titles behave the same, silently.
 
+### Networking (`net.rs`)
+
+Winsock maps one to one onto Linux sockets; a `SOCKET` is the file
+descriptor. What gets translated:
+
+- **Constants:** `AF_INET6` (23 vs 10), `SOL_SOCKET` (`0xFFFF` vs 1),
+  socket options (reuse, keep-alive, broadcast, buffers, timeouts, linger,
+  `SO_ERROR`, `TCP_NODELAY`, `IPV6_V6ONLY`...), `MSG_WAITALL`, poll bits,
+  and the `AI_*`/`NI_*` resolver flags.
+- **Structures:** the family in `sockaddr`, Windows' field order in
+  `ADDRINFOA` (results are rebuilt and freed by our `freeaddrinfo`),
+  `WSADATA`'s x64 layout, `fd_set` (count plus array; `select` runs on
+  `poll`), millisecond option timeouts, the 16-bit `linger`.
+- **Errors:** errno to `WSA*` codes, per thread, visible through
+  `WSAGetLastError` and `GetLastError`. A non-blocking `connect` says
+  `WSAEWOULDBLOCK`, and `EAI_*` becomes `WSAHOST_NOT_FOUND` and friends.
+- Sends use `MSG_NOSIGNAL`, so a closed peer never raises `SIGPIPE`.
+- Exports exist by name and by Winsock's classic ordinals.
+
 ### Graphics (`gles.rs`, `graphics.rs`)
 
 **GL ES passthrough.** Titles that ship ANGLE (`libEGL.dll`,

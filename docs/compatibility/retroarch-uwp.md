@@ -28,6 +28,7 @@ distributed by the libretro project. Hematite never redistributes it.
 | After GL ES passthrough | 355 / 463 (77%) | **Draws its menu.** With `video_driver = "gl"` and the desktop device family (see below), RetroArch renders its Ozone menu through the host's GL ES (it's been seen on an NVIDIA RTX 5070 Ti, GL ES 3.2). It runs without audio and controllers for now. As an Xbox it insists on Direct3D 11, which reports "no adapters" and makes it fall back by restarting. |
 | After keyboard and gamepad input | 355 / 463 (77%) | **The menu is usable from the keyboard** (arrows, Enter, Backspace...), checked with scripted presses: Down + Enter opens Load Content. Controllers go through XInput on Linux gamepads (not tried with a real controller yet). Still silent. |
 | After XAudio2 | 355 / 463 (77%) | **Audio works.** RetroArch's XAudio2 driver starts ("using 64 ms latency") and its stream shows up in PipeWire as "Hematite: RetroArch". |
+| After Winsock | 380 / 463 (82%) | All 25 `WS2_32` imports work (Online Updater, netplay). Left in networking: `IPHLPAPI` (adapter list, LAN netplay discovery). |
 
 Next: cores and content (loading a core DLL from the package, then a game).
 
@@ -52,7 +53,8 @@ sound.
 | `MSVCP140_APP` (C++ standard library) | 81 → 72 | iostreams, `std::` helpers and the Concurrency task runtime (PPL). Done: the C threading layer (`_Mtx_*`, `_Cnd_*`) and `_To_wide`. Left: C++ class members. Microsoft's STL is open source (Apache-2.0 WITH LLVM-exception), which documents behavior. |
 | `libGLESv2` / `libEGL` (ANGLE) | ~~83~~ 0 | Shipped inside the package, but not loaded: Hematite answers for both names with the host's EGL and GL ES. |
 | `vccorlib140_app` (C++/CX runtime) | ~~34~~ 0 | Done: `Heap` allocation with control blocks, `Platform::Object`/`Delegate`, `Platform::Exception` and all `__abi_WinRTraise*`, `__abi_translateCurrentException`, activation entry points, `GetIidsFn`, `Rect` properties. `GetIBoxArrayVtable` exists but returns null. |
-| `WS2_32` (sockets) | 25 | Maps closely onto Linux sockets (netplay, updater). |
+| `WS2_32` (sockets) | ~~25~~ 0 | Done: on Linux sockets, by ordinal and name. |
+| `IPHLPAPI` | 2 | `GetAdaptersAddresses`, `GetBestInterfaceEx` (network adapter info). |
 | WinRT core (`api-ms-win-core-winrt*`, COM) | 15 → 1 | Done: `HSTRING` functions, `RoInitialize`, error reporting, `CoTaskMem*`. Left: `CoCreateFreeThreadedMarshaler`. |
 | Kernel (`api-ms-win-core-*`) | ~~30~~ 1 | Done: SList, condition variables, `InitOnceBegin/Complete`, `Find*File`, the `*FromApp` file functions, file mapping, time conversion, memory status. Left: `CoCreateFreeThreadedMarshaler` (WinRT). |
 | C runtime (`api-ms-win-crt-*`) | ~~25~~ 0 | Done: `strtok`, `*_s` variants, `strftime`/`mktime`/`localtime`, `sscanf`, `_lseek`, `wcstombs`/`mbstowcs`, `rand`... |

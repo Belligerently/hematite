@@ -77,7 +77,7 @@ it with Direct3D 11 and reads a controller.
 
 The order below comes from real targets: RetroArch's UWP build (see
 [compatibility/retroarch-uwp.md](compatibility/retroarch-uwp.md), 149/463
-imports at first, 355 now; it draws its menu through GL ES passthrough
+imports at first, 380 now; it draws its menu through GL ES passthrough
 when it runs as a desktop device family), plus a Visual Studio "DirectX 11 App (UWP)" template build once one
 is available.
 
@@ -129,8 +129,7 @@ is available.
 7. **Input and audio.** Done: keyboard through `CoreWindow`, XInput on
    Linux gamepads (evdev), XAudio2 mixed to PulseAudio/PipeWire. Left:
    mouse/pointer events, rumble, `Windows.Gaming.Input`, XAudio2 effects
-   and submix routing, WASAPI. Sockets (`WS2_32`, 25 for RetroArch) map almost directly onto
-   Linux.
+   and submix routing, WASAPI. Sockets (`WS2_32`) are done.
 
 Milestone check: a sample that clears the screen to a color in response to
 controller buttons runs from its `.appx` on Linux.
