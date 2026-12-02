@@ -208,8 +208,12 @@ impl Settings {
     pub fn load() -> (Settings, Option<String>) {
         let path = settings_path();
         match std::fs::read_to_string(&path) {
-            Ok(text) => match toml::from_str(&text) {
-                Ok(s) => (s, None),
+            Ok(text) => match toml::from_str::<Settings>(&text) {
+                Ok(mut s) => {
+                    // Automatic installs need update checks.
+                    s.auto_install &= s.check_updates;
+                    (s, None)
+                }
                 Err(e) => (Settings::default(), Some(format!("{}: {e}", path.display()))),
             },
             Err(_) => (Settings::default(), None),

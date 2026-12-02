@@ -1670,6 +1670,11 @@ impl HematiteApp {
                     w::toggle(ui, &mut self.settings.check_updates);
                 },
             );
+            // No checks, no automatic installs: switching checks off
+            // switches this off too, rather than leaving it on but inert.
+            if !self.settings.check_updates {
+                self.settings.auto_install = false;
+            }
             let before = self.settings.update_channel;
             setting_row(
                 ui,
