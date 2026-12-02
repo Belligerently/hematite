@@ -185,6 +185,52 @@ use one implementation.
 - Strings, memory and math mostly forward to the host libc, with Windows
   type widths (`strtol` returns a 32-bit `long`, for example).
 
+### Exceptions (`seh.rs`)
+
+Windows x64 exceptions are table-based. Every non-leaf function has a
+`RUNTIME_FUNCTION` in the image's `.pdata` pointing at `UNWIND_INFO` that
+describes its prologue, and language handlers are found through the same
+tables:
+
+- `__C_specific_handler` for C `__try`;
+- `__gxx_personality_seh0` for GCC C++;
+- `__CxxFrameHandler*` for MSVC C++ (not yet).
+
+Hematite implements the OS side:
+
+- **Lookup:** `RtlLookupFunctionEntry` binary-searches the `.pdata` of the
+  image containing an address. The loader keeps a registry of mapped images
+  for this.
+- **Unwinding:** `RtlVirtualUnwind` interprets every unwind code (pushes,
+  allocations, frame register, saved GPRs and XMMs, machine frames) and
+  chained unwind info. It undoes only the prologue instructions that have
+  already run.
+- **Dispatch:** `RaiseException` captures its caller's full `CONTEXT` in a
+  small assembly thunk, runs vectored handlers, then walks frames calling
+  exception handlers (search phase).
+- **Unwind phase:** a handler that accepts the exception calls
+  `RtlUnwindEx`, which walks again calling unwind handlers (destructors,
+  `__finally`) up to the target frame, then resumes there through
+  `RtlRestoreContext`.
+- **Hopping over the host dispatcher:** on Windows the dispatcher lives in
+  ntdll and has unwind tables itself, so walks pass through it naturally. Our
+  dispatcher is Rust. When a walk reaches host code, it instead continues
+  from the innermost **resume point**: the raise point of the active
+  dispatch, or the frame an active unwind is currently processing. That makes
+  "collided" unwinds work, which GCC relies on for every cleanup in a middle
+  frame: its unwind handler raises a fresh exception to run the cleanup.
+  Resume points belonging to abandoned host frames are dropped whenever
+  execution jumps back into guest code.
+- **No handler:** the `SetUnhandledExceptionFilter` filter runs, then the
+  process exits with the exception code (Windows semantics).
+- **Debugging:** `HEMATITE_TRACE_SEH=1` traces every frame visited, and a
+  guest `abort()` prints a backtrace with image-relative addresses (for
+  `addr2line`).
+
+`ExitThread` (and `_endthreadex`) leave guest code from any depth through a
+small trampoline (`hematite_guest_call`) that saved the host registers when
+the thread entered guest code.
+
 ### Paths
 
 Guest paths are converted by `host_path`: backslashes become slashes and a
@@ -227,8 +273,11 @@ title runs, it can do anything your user account can.
 
 ## Known gaps
 
-- No structured exception handling (SEH). `__C_specific_handler` is a stub,
-  so titles that rely on catching their own exceptions will crash.
+- No MSVC C++ exception support yet (`__CxxFrameHandler3/4`), and no
+  hardware exceptions: an access violation is a Linux `SIGSEGV`, not an SEH
+  exception, so titles can't catch their own crashes yet.
+- SEH epilogue detection is missing, which only matters for asynchronous
+  exceptions. `longjmp` doesn't run unwind handlers.
 - No graphics, audio, input, WinRT or UWP app model yet.
 - Only one loaded image: DLLs shipped inside a package aren't loaded yet.
 - Code-page conversion handles UTF-8 and Latin-1 only.

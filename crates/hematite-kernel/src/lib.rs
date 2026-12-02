@@ -15,6 +15,7 @@ mod files;
 mod handles;
 mod kernel32;
 mod process;
+pub mod seh;
 mod sync;
 mod sys;
 
@@ -29,7 +30,7 @@ pub type ExportAddr = usize;
 pub fn dll_family(dll: &str) -> String {
     let lower = dll.to_ascii_lowercase();
     let stem = lower.strip_suffix(".dll").unwrap_or(&lower);
-    if stem == "kernelx" || stem == "kernel32" || stem == "kernelbase" {
+    if stem == "kernelx" || stem == "kernel32" || stem == "kernelbase" || stem == "ntdll" {
         return "kernel".into();
     }
     if stem == "msvcrt" || stem == "ucrtbase" || stem == "ucrtbased" || stem.starts_with("vcruntime140") {

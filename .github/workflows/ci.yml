@@ -40,7 +40,7 @@ jobs:
       - name: Install mingw-w64 and zip (for the Windows test programs)
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 zip
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 zip
           x86_64-w64-mingw32-gcc --version | head -1
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2

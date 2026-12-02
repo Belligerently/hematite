@@ -74,6 +74,7 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
     .or_else(|| crate::sync::resolve(name))
     .or_else(|| crate::files::resolve(name))
     .or_else(|| crate::process::resolve(name))
+    .or_else(|| crate::seh::resolve(name))
 }
 
 // ---------------------------------------------------------------- console / files

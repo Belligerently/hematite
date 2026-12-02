@@ -5,6 +5,7 @@
 //! self pointer, `gs:[0x58]` = TLS array, `gs:[0x60]` = PEB). Linux/glibc only
 //! uses FS on x86-64, so GS is free for us to point at a fake TEB.
 
+use std::cell::Cell;
 use std::sync::OnceLock;
 
 use crate::{sys, Image, LoadError, TlsTemplate};
@@ -37,6 +38,107 @@ struct Process {
 }
 
 static PROCESS: OnceLock<Process> = OnceLock::new();
+
+/// Host state saved when a guest thread starts, so `ExitThread` can leave
+/// guest code from any depth and return to the Rust side of the thread.
+/// Layout: 0x08 rbx, 0x10 rsp, 0x18 rbp, 0x20 rsi, 0x28 rdi, 0x30-0x48 r12-r15,
+/// 0x50 return address, 0x58 MXCSR, 0x60-0xf0 xmm6-xmm15.
+#[repr(C, align(16))]
+struct ExitBuf([u8; 0x100]);
+
+thread_local! {
+    static EXIT_BUF: Cell<*mut ExitBuf> = const { Cell::new(std::ptr::null_mut()) };
+}
+
+std::arch::global_asm!(
+    ".text",
+    // u64 hematite_guest_call(fn, arg, buf): call fn(arg) with the Windows
+    // x64 convention after saving the callee-saved state into buf.
+    ".globl hematite_guest_call",
+    ".p2align 4",
+    "hematite_guest_call:",
+    "mov [r8+0x08], rbx",
+    "mov [r8+0x18], rbp",
+    "mov [r8+0x20], rsi",
+    "mov [r8+0x28], rdi",
+    "mov [r8+0x30], r12",
+    "mov [r8+0x38], r13",
+    "mov [r8+0x40], r14",
+    "mov [r8+0x48], r15",
+    "lea rax, [rsp+8]",
+    "mov [r8+0x10], rax",
+    "mov rax, [rsp]",
+    "mov [r8+0x50], rax",
+    "stmxcsr [r8+0x58]",
+    "movdqu [r8+0x60], xmm6",
+    "movdqu [r8+0x70], xmm7",
+    "movdqu [r8+0x80], xmm8",
+    "movdqu [r8+0x90], xmm9",
+    "movdqu [r8+0xa0], xmm10",
+    "movdqu [r8+0xb0], xmm11",
+    "movdqu [r8+0xc0], xmm12",
+    "movdqu [r8+0xd0], xmm13",
+    "movdqu [r8+0xe0], xmm14",
+    "movdqu [r8+0xf0], xmm15",
+    "sub rsp, 40",
+    "mov rax, rcx",
+    "mov rcx, rdx",
+    "call rax",
+    "add rsp, 40",
+    "ret",
+    // ! hematite_guest_exit(buf, code): return `code` from the matching
+    // hematite_guest_call, abandoning every guest frame in between.
+    ".globl hematite_guest_exit",
+    ".p2align 4",
+    "hematite_guest_exit:",
+    "mov rbx, [rcx+0x08]",
+    "mov rbp, [rcx+0x18]",
+    "mov rsi, [rcx+0x20]",
+    "mov rdi, [rcx+0x28]",
+    "mov r12, [rcx+0x30]",
+    "mov r13, [rcx+0x38]",
+    "mov r14, [rcx+0x40]",
+    "mov r15, [rcx+0x48]",
+    "ldmxcsr [rcx+0x58]",
+    "movdqu xmm6, [rcx+0x60]",
+    "movdqu xmm7, [rcx+0x70]",
+    "movdqu xmm8, [rcx+0x80]",
+    "movdqu xmm9, [rcx+0x90]",
+    "movdqu xmm10, [rcx+0xa0]",
+    "movdqu xmm11, [rcx+0xb0]",
+    "movdqu xmm12, [rcx+0xc0]",
+    "movdqu xmm13, [rcx+0xd0]",
+    "movdqu xmm14, [rcx+0xe0]",
+    "movdqu xmm15, [rcx+0xf0]",
+    "mov rax, rdx",
+    "mov rsp, [rcx+0x10]",
+    "jmp qword ptr [rcx+0x50]",
+);
+
+extern "win64" {
+    fn hematite_guest_call(func: usize, arg: usize, buf: *mut ExitBuf) -> u64;
+    fn hematite_guest_exit(buf: *mut ExitBuf, code: u64) -> !;
+}
+
+/// Call a guest function `func(arg)` on this (already entered) guest thread.
+/// `ExitThread` anywhere inside it returns here with the exit code.
+fn call_guest(func: usize, arg: usize) -> u32 {
+    let mut buf = ExitBuf([0; 0x100]);
+    let prev = EXIT_BUF.with(|b| b.replace(&mut buf));
+    let code = unsafe { hematite_guest_call(func, arg, &mut buf) } as u32;
+    EXIT_BUF.with(|b| b.set(prev));
+    code
+}
+
+/// `ExitThread`: leave the current guest thread's code immediately.
+pub fn exit_guest_thread(code: u32) -> ! {
+    let buf = EXIT_BUF.with(|b| b.get());
+    if buf.is_null() {
+        // Not inside guest code started by the loader; nothing to unwind to.
+        std::process::exit(code as i32);
+    }
+    unsafe { hematite_guest_exit(buf, code as u64) }
+}
 
 unsafe fn put(base: *mut u8, off: usize, v: u64) {
     (base.add(off) as *mut u64).write_unaligned(v);
@@ -107,8 +209,7 @@ pub fn run(image: &Image) -> Result<u32, LoadError> {
             enter_guest(p, p.default_stack, DLL_PROCESS_ATTACH)?;
             // Executable entry points take no meaningful arguments; RCX = PEB
             // matches what the Windows loader leaves behind.
-            let f: extern "win64" fn(usize) -> u32 = unsafe { std::mem::transmute(entry) };
-            Ok(f(p.peb))
+            Ok(call_guest(entry, p.peb))
         })
         .map_err(|e| LoadError::Map(format!("spawning guest thread: {e}")))?;
 
@@ -144,8 +245,7 @@ pub fn spawn_guest_thread(
                 return;
             }
             before_start();
-            let f: extern "win64" fn(usize) -> u32 = unsafe { std::mem::transmute(start) };
-            on_exit(f(param));
+            on_exit(call_guest(start, param));
         })
         .map(|_| ())
         .map_err(|e| LoadError::Map(format!("spawning guest thread: {e}")))

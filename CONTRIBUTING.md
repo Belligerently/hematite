@@ -57,9 +57,9 @@ the test programs.
 
 ```sh
 # Fedora
-sudo dnf install cargo rust rustfmt clippy mingw64-gcc zip
+sudo dnf install cargo rust rustfmt clippy mingw64-gcc mingw64-gcc-c++ zip
 # Debian / Ubuntu
-sudo apt install cargo rustc rustfmt rust-clippy gcc-mingw-w64-x86-64 zip
+sudo apt install cargo rustc rustfmt rust-clippy gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 zip
 
 cargo build
 cargo test          # also builds the Windows test programs with mingw
@@ -149,6 +149,12 @@ Most work on Hematite is implementing functions titles import. The loop is:
    behavior, extend a test program in `tests/homebrew/` (or add one) and an
    end-to-end test in `crates/hematite-cli/tests/homebrew.rs`. Test programs
    print `ok`/`FAIL` lines and finish with `all checks passed`.
+
+**Debugging guest crashes:** a guest `abort()` prints a backtrace of
+image-relative addresses. Turn them into function names with
+`x86_64-w64-mingw32-addr2line -f -C -e title.exe 0x<address>` when the
+title has symbols. `HEMATITE_TRACE_SEH=1` traces exception dispatch frame by
+frame.
 
 Stubs are fine when a function genuinely doesn't matter yet. Make them
 return a plausible success value and leave a comment explaining why.

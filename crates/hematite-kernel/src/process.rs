@@ -54,8 +54,13 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
         GetSystemInfo,
         GetNativeSystemInfo,
         IsDebuggerPresent,
-        SetUnhandledExceptionFilter,
-        UnhandledExceptionFilter,
+        GetProcessAffinityMask,
+        SetProcessAffinityMask,
+        OpenProcess,
+        FormatMessageA,
+        FormatMessageW,
+        LocalAlloc,
+        LocalFree,
         GetSystemTimeAsFileTime,
         GetSystemTimePreciseAsFileTime,
         GetEnvironmentVariableA,
@@ -464,12 +469,6 @@ unsafe extern "win64" fn GetNativeSystemInfo(out: *mut u8) {
 extern "win64" fn IsDebuggerPresent() -> BOOL {
     FALSE
 }
-extern "win64" fn SetUnhandledExceptionFilter(_f: usize) -> usize {
-    0
-}
-extern "win64" fn UnhandledExceptionFilter(_info: usize) -> i32 {
-    0 // EXCEPTION_CONTINUE_SEARCH
-}
 extern "win64" fn IsProcessorFeaturePresent(feature: u32) -> BOOL {
     // SSE/SSE2/SSE3 and friends: everything the Jaguar has, the host has too.
     BOOL::from(matches!(feature, 6 | 7 | 10 | 13 | 17 | 36 | 37 | 38 | 39))
@@ -543,4 +542,132 @@ unsafe extern "win64" fn OutputDebugStringW(s: *const u16) {
     if !s.is_null() {
         eprint!("[guest debug] {}", wstr(s));
     }
+}
+
+// ------------------------------------------------------------------ misc process functions
+
+fn cpu_mask() -> usize {
+    let n = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(8)
+        .min(63);
+    (1usize << n) - 1
+}
+
+unsafe extern "win64" fn GetProcessAffinityMask(_proc: usize, mask: *mut usize, system: *mut usize) -> BOOL {
+    if !mask.is_null() {
+        *mask = cpu_mask();
+    }
+    if !system.is_null() {
+        *system = cpu_mask();
+    }
+    TRUE
+}
+
+/// Affinity is a hint we don't enforce.
+extern "win64" fn SetProcessAffinityMask(_proc: usize, _mask: usize) -> BOOL {
+    TRUE
+}
+
+/// Only the current process can be opened.
+extern "win64" fn OpenProcess(_access: u32, _inherit: BOOL, pid: u32) -> usize {
+    if pid == unsafe { sys::getpid() } as u32 {
+        crate::handles::CURRENT_PROCESS
+    } else {
+        set_error(87);
+        0
+    }
+}
+
+const FORMAT_MESSAGE_ALLOCATE_BUFFER: u32 = 0x100;
+
+fn system_message(id: u32) -> String {
+    let text = match id {
+        0 => "The operation completed successfully.".to_string(),
+        2 => "The system cannot find the file specified.".to_string(),
+        5 => "Access is denied.".to_string(),
+        6 => "The handle is invalid.".to_string(),
+        8 => "Not enough memory resources are available to process this command.".to_string(),
+        87 => "The parameter is incorrect.".to_string(),
+        _ => format!("Error {id}."),
+    };
+    text + "\r\n"
+}
+
+/// FormatMessage: system message ids only (FORMAT_MESSAGE_FROM_SYSTEM style).
+unsafe extern "win64" fn FormatMessageA(
+    flags: u32,
+    _source: usize,
+    id: u32,
+    _lang: u32,
+    buf: *mut u8,
+    size: u32,
+    _args: usize,
+) -> u32 {
+    let mut bytes = system_message(id).into_bytes();
+    bytes.push(0);
+    if flags & FORMAT_MESSAGE_ALLOCATE_BUFFER != 0 {
+        let p = LocalAlloc(0, bytes.len()) as *mut u8;
+        if p.is_null() {
+            return 0;
+        }
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len());
+        *(buf as *mut *mut u8) = p;
+    } else {
+        if (size as usize) < bytes.len() {
+            set_error(ERROR_INSUFFICIENT_BUFFER);
+            return 0;
+        }
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf, bytes.len());
+    }
+    bytes.len() as u32 - 1
+}
+
+unsafe extern "win64" fn FormatMessageW(
+    flags: u32,
+    _source: usize,
+    id: u32,
+    _lang: u32,
+    buf: *mut u16,
+    size: u32,
+    _args: usize,
+) -> u32 {
+    let wide: Vec<u16> = system_message(id).encode_utf16().chain([0]).collect();
+    if flags & FORMAT_MESSAGE_ALLOCATE_BUFFER != 0 {
+        let p = LocalAlloc(0, wide.len() * 2) as *mut u16;
+        if p.is_null() {
+            return 0;
+        }
+        std::ptr::copy_nonoverlapping(wide.as_ptr(), p, wide.len());
+        *(buf as *mut *mut u16) = p;
+    } else {
+        if (size as usize) < wide.len() {
+            set_error(ERROR_INSUFFICIENT_BUFFER);
+            return 0;
+        }
+        std::ptr::copy_nonoverlapping(wide.as_ptr(), buf, wide.len());
+    }
+    wide.len() as u32 - 1
+}
+
+extern "C" {
+    fn calloc(n: usize, s: usize) -> *mut std::ffi::c_void;
+    fn malloc(n: usize) -> *mut std::ffi::c_void;
+    fn free(p: *mut std::ffi::c_void);
+}
+
+/// LocalAlloc (fixed memory only; LMEM_ZEROINIT = 0x40).
+extern "win64" fn LocalAlloc(flags: u32, size: usize) -> usize {
+    unsafe {
+        if flags & 0x40 != 0 {
+            calloc(1, size.max(1)) as usize
+        } else {
+            malloc(size.max(1)) as usize
+        }
+    }
+}
+
+extern "win64" fn LocalFree(p: usize) -> usize {
+    unsafe { free(p as *mut std::ffi::c_void) };
+    0
 }

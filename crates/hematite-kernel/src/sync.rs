@@ -57,6 +57,12 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
         ResumeThread,
         GetExitCodeThread,
         GetThreadId,
+        ExitThread,
+        GetThreadPriority,
+        SetThreadPriority,
+        SuspendThread,
+        GetThreadContext,
+        SetThreadContext,
         InitializeCriticalSection,
         InitializeCriticalSectionAndSpinCount,
         InitializeCriticalSectionEx,
@@ -105,8 +111,11 @@ unsafe extern "win64" fn DuplicateHandle(
     _inherit: BOOL,
     _options: u32,
 ) -> BOOL {
-    let dup = if handles::std_fd_of(src).is_some() {
+    let dup = if handles::std_fd_of(src).is_some() || src == handles::CURRENT_PROCESS {
         Some(src)
+    } else if src == CURRENT_THREAD {
+        // A real handle to the calling thread (winpthreads relies on this).
+        handles::duplicate(current_thread_handle())
     } else {
         handles::duplicate(src)
     };
@@ -274,7 +283,58 @@ unsafe extern "win64" fn ReleaseSemaphore(h: Handle, n: i32, prev: *mut i32) -> 
 
 // ------------------------------------------------------------------ threads
 
-unsafe extern "win64" fn CreateThread(
+/// ExitThread: return from the thread's start routine with `code`, from any depth.
+extern "win64" fn ExitThread(code: u32) -> ! {
+    hematite_loader::exit_guest_thread(code)
+}
+
+extern "win64" fn GetThreadPriority(_h: Handle) -> i32 {
+    0 // THREAD_PRIORITY_NORMAL
+}
+
+/// Priorities are accepted but not applied yet.
+extern "win64" fn SetThreadPriority(_h: Handle, _prio: i32) -> BOOL {
+    TRUE
+}
+
+/// Suspending a running thread asynchronously isn't supported yet.
+extern "win64" fn SuspendThread(_h: Handle) -> u32 {
+    set_error(50); // ERROR_NOT_SUPPORTED
+    u32::MAX
+}
+
+/// Reading or writing another thread's registers isn't supported yet.
+extern "win64" fn GetThreadContext(_h: Handle, _ctx: usize) -> BOOL {
+    set_error(50);
+    FALSE
+}
+
+extern "win64" fn SetThreadContext(_h: Handle, _ctx: usize) -> BOOL {
+    set_error(50);
+    FALSE
+}
+
+thread_local! {
+    /// Handle of the thread object for the current thread (0 until needed).
+    static SELF_HANDLE: std::cell::Cell<Handle> = const { std::cell::Cell::new(0) };
+}
+
+/// The thread object for the calling thread. Threads made by CreateThread
+/// already have one; others (the main thread) get one on first use.
+fn current_thread_handle() -> Handle {
+    SELF_HANDLE.with(|c| {
+        if c.get() == 0 {
+            c.set(handles::insert(Object::Thread {
+                done: false,
+                exit_code: STILL_ACTIVE,
+                suspended: false,
+            }));
+        }
+        c.get()
+    })
+}
+
+pub(crate) unsafe extern "win64" fn CreateThread(
     _sa: usize,
     stack: usize,
     start: usize,
@@ -290,6 +350,7 @@ unsafe extern "win64" fn CreateThread(
     });
     let (tx, rx) = mpsc::channel();
     let before = Box::new(move || {
+        SELF_HANDLE.with(|c| c.set(h));
         let _ = tx.send(handles::current_tid());
         handles::wait_until(h, |o| !matches!(o, Object::Thread { suspended: true, .. }));
     });

@@ -14,6 +14,10 @@ fn crt_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/homebrew/crt")
 }
 
+fn eh_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/homebrew/eh")
+}
+
 /// Build once per test binary; parallel `make` runs would race on dlltool's temp files.
 fn build_titles() -> Option<PathBuf> {
     static BUILT: OnceLock<Option<PathBuf>> = OnceLock::new();
@@ -30,7 +34,7 @@ fn build_titles_uncached() -> Option<PathBuf> {
             .output()
             .is_ok_and(|o| o.status.success())
     };
-    let ok = make(&dir) && make(&crt_dir());
+    let ok = make(&dir) && make(&crt_dir()) && make(&eh_dir());
     if !ok {
         eprintln!("skipping: could not build homebrew titles (is mingw-w64 installed?)");
         return None;
@@ -118,4 +122,45 @@ fn c_runtime_stand_ins_pass() {
         assert!(stdout.contains("all checks passed"), "{exe}\n{stdout}");
         assert!(!stdout.contains("FAIL"), "{exe}\n{stdout}");
     }
+}
+
+#[test]
+fn cpp_exceptions_unwind_through_seh() {
+    let Some(_) = build_titles() else { return };
+    let build = eh_dir().join("build");
+    for relocate in ["0", "1"] {
+        let out = hematite()
+            .arg("run")
+            .arg(build.join("eh.exe"))
+            .env("HEMATITE_FORCE_RELOCATE", relocate)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success(),
+            "relocate={relocate}\n{stdout}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(stdout.contains("all checks passed"), "relocate={relocate}\n{stdout}");
+    }
+}
+
+#[test]
+fn unhandled_exception_reaches_filter_and_sets_exit_code() {
+    let Some(_) = build_titles() else { return };
+    let out = hematite()
+        .arg("run")
+        .arg(eh_dir().join("build/unhandled.exe"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stdout.contains("filter saw e0001234 with 1 parameter(s), first = 1234"),
+        "{stdout}\n{stderr}"
+    );
+    assert!(stderr.contains("unhandled guest exception 0xe0001234"), "{stderr}");
+    // Windows uses the exception code as the exit status; Linux keeps its low byte.
+    assert_eq!(out.status.code(), Some(0x34));
+    assert!(!stdout.contains("should not get here"));
 }

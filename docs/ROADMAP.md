@@ -35,6 +35,14 @@ public APIs. Supporting it also builds most of what retail games need.
 - **C runtime (`msvcrt`, `ucrtbase`, `api-ms-win-crt-*`):** startup and
   exit, stdio streams, Microsoft-compatible printf family (including the
   variadic forms), strings, memory, math, time.
+- **Exceptions:** Windows x64 SEH:
+  - `.pdata` lookup, `RtlVirtualUnwind` (all unwind codes, chained info);
+  - `RaiseException` with search and unwind phases, `RtlUnwindEx`,
+    `RtlCaptureContext`/`RtlRestoreContext`;
+  - `__C_specific_handler` scope tables;
+  - unhandled-exception and vectored handlers;
+  - nested ("collided") unwinds, so GCC C++ exceptions with destructors work;
+  - `abort()` prints a guest backtrace.
 - **Packages:** `.appx`/`.msix`, bundles, unpacked folders, manifest
   metadata and tile artwork.
 - **Desktop app:**
@@ -43,7 +51,8 @@ public APIs. Supporting it also builds most of what retail games need.
   - live console with missing-function reports;
   - themes and accent colors.
 - **Tests:** a freestanding loader test, C-runtime stand-ins (mingw stdio and
-  msvcrt printf), packaged-title runs and printf unit tests.
+  msvcrt printf), C++ exception and unhandled-exception stand-ins,
+  packaged-title runs and printf unit tests.
 
 ## Next: homebrew that opens a window and draws
 
@@ -54,10 +63,12 @@ it with Direct3D 11 and reads a controller.
    (for example RetroArch's UWP build) and a Visual Studio "DirectX 11 App
    (UWP)" template build. Their missing imports set the order of the steps
    below.
-2. **Structured exception handling.** Implement `RtlUnwindEx`,
-   `RtlLookupFunctionEntry` and `__C_specific_handler`, plus C++ exceptions
-   (`_CxxThrowException`, `__CxxFrameHandler4`). MSVC-built code relies on
-   these, even if only for `std::` containers.
+2. **MSVC C++ exceptions.** Windows SEH itself is done; MSVC's C++ layer
+   on top of it (`_CxxThrowException`, `__CxxFrameHandler3`/`4` and their
+   compressed FH4 tables, RTTI type matching) is next. MSVC-built code relies
+   on it, even if only for `std::` containers. Hardware exceptions (access
+   violations, divide by zero) delivered from Linux signals into SEH come with
+   it.
 3. **Package DLLs.** Load DLLs shipped inside the package (and the VC++
    runtime pieces they expect) through the same loader, with proper module
    handles and exports.

@@ -6,6 +6,7 @@
 //! implementations (see `hematite-kernel`), and its entry point called directly on
 //! a thread whose GS segment points at a Windows-style TEB.
 
+mod modules;
 mod sys;
 mod thread;
 mod thunks;
@@ -14,7 +15,8 @@ use std::fmt;
 
 use hematite_pe::{ImportName, PeFile, RelocKind};
 
-pub use thread::{image_base, run, spawn_guest_thread};
+pub use modules::{module_containing, Module};
+pub use thread::{exit_guest_thread, image_base, run, spawn_guest_thread};
 
 const PAGE: usize = 0x1000;
 
@@ -212,6 +214,14 @@ pub fn load(pe: &PeFile, resolve: Resolver) -> Result<Image, LoadError> {
     };
 
     protect(pe, base, size);
+
+    let pdata = pe.directory(hematite_pe::dir::EXCEPTION);
+    modules::register(Module {
+        base,
+        size,
+        pdata_rva: pdata.rva,
+        pdata_size: pdata.size,
+    });
 
     Ok(Image {
         base,

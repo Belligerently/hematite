@@ -31,7 +31,8 @@ together is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | C runtime (`msvcrt`, `ucrtbase`, `api-ms-win-crt-*`) | ✅ Core functions |
 | `.appx` / `.msix` packages and bundles | ✅ Working |
 | Desktop app (library, console, inspector, settings) | ✅ Working |
-| Structured / C++ exceptions | ⏳ Next |
+| Structured exceptions (SEH), GCC C++ exceptions | ✅ Working |
+| MSVC C++ exceptions (`__CxxFrameHandler4`) | ⏳ Next |
 | WinRT and UWP app model (CoreApplication, CoreWindow) | ⏳ Next |
 | Direct3D 11 → Vulkan | ⏳ Next |
 | Controller input, audio | ⏳ Planned |
@@ -52,9 +53,9 @@ programs also need mingw-w64 and `zip`.
 
 ```sh
 # Fedora
-sudo dnf install cargo rust mingw64-gcc zip
+sudo dnf install cargo rust mingw64-gcc mingw64-gcc-c++ zip
 # Debian / Ubuntu
-sudo apt install cargo rustc gcc-mingw-w64-x86-64 zip
+sudo apt install cargo rustc gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 zip
 
 cargo build --release
 cargo test            # builds the Windows test programs too

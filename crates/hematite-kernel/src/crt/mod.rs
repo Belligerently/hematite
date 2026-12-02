@@ -92,14 +92,19 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
         _c_exit,
         exit,
         _exit,
-        abort,
         atexit,
         _onexit,
         _crt_atexit,
         _lock,
         _unlock,
-        __C_specific_handler,
         signal,
+        _assert,
+        _wassert,
+        _beginthreadex,
+        _endthreadex,
+        _setmode,
+        _read,
+        _write,
         _errno,
         __p___argc,
         __p___argv,
@@ -284,6 +289,10 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
         "_commode" => Some(std::ptr::addr_of!(COMMODE) as usize),
         "_fmode" => Some(std::ptr::addr_of!(FMODE) as usize),
         "_iob" => Some(stdio::iob_base()),
+        "abort" => Some(crate::seh::abort_export()),
+        "__C_specific_handler" => Some(crate::seh::c_specific_handler as *const () as usize),
+        "_setjmp" => Some(hematite_crt_setjmp as *const () as usize),
+        "longjmp" => Some(hematite_crt_longjmp as *const () as usize),
         "printf" => Some(printf_thunk as *const () as usize),
         "fprintf" => Some(fprintf_thunk as *const () as usize),
         "sprintf" => Some(sprintf_thunk as *const () as usize),
@@ -592,10 +601,6 @@ extern "win64" fn _amsg_exit(code: i32) -> ! {
     eprintln!("hematite: guest runtime error R60{code:02}");
     _exit(255)
 }
-extern "win64" fn abort() -> ! {
-    eprintln!("hematite: guest called abort()");
-    _exit(3)
-}
 extern "win64" fn terminate() -> ! {
     eprintln!("hematite: guest called terminate()");
     _exit(3)
@@ -620,11 +625,6 @@ extern "win64" fn _unlock(n: i32) {
     crate::handles::crit_leave(CRT_LOCKS.as_ptr() as usize + (n as usize & 63));
 }
 
-/// SEH personality routine. Structured exception handling isn't wired up
-/// yet, so tell the dispatcher to keep searching.
-extern "win64" fn __C_specific_handler(_rec: usize, _frame: usize, _ctx: usize, _disp: usize) -> i32 {
-    1 // ExceptionContinueSearch
-}
 extern "win64" fn _seh_filter_exe(_code: u32, _ptrs: usize) -> i32 {
     0 // EXCEPTION_CONTINUE_SEARCH
 }
@@ -1171,4 +1171,130 @@ unsafe extern "win64" fn _time32(t: *mut i32) -> i32 {
 /// MSVC's CLOCKS_PER_SEC is 1000.
 extern "win64" fn clock() -> i32 {
     (unsafe { libc::clock() } / 1000) as i32
+}
+
+// ------------------------------------------------------------------ misc runtime
+
+unsafe extern "win64" fn _assert(msg: *const c_char, file: *const c_char, line: u32) -> ! {
+    eprintln!(
+        "hematite: guest assertion failed: {} ({}:{line})",
+        stdio::cstr(msg),
+        stdio::cstr(file)
+    );
+    _exit(3)
+}
+
+unsafe extern "win64" fn _wassert(msg: *const u16, file: *const u16, line: u32) -> ! {
+    eprintln!(
+        "hematite: guest assertion failed: {} ({}:{line})",
+        stdio::wstr(msg),
+        stdio::wstr(file)
+    );
+    _exit(3)
+}
+
+/// _beginthreadex has the same shape as CreateThread (the start routine returns `unsigned`).
+unsafe extern "win64" fn _beginthreadex(
+    _security: usize,
+    stack: u32,
+    start: usize,
+    arg: usize,
+    flags: u32,
+    tid: *mut u32,
+) -> usize {
+    crate::sync::CreateThread(0, stack as usize, start, arg, flags, tid)
+}
+
+extern "win64" fn _endthreadex(code: u32) -> ! {
+    hematite_loader::exit_guest_thread(code)
+}
+
+extern "win64" fn _setmode(_fd: i32, _mode: i32) -> i32 {
+    0x4000 // _O_TEXT: there is no text/binary distinction on the host
+}
+
+unsafe extern "win64" fn _read(fd: i32, buf: *mut u8, n: u32) -> i32 {
+    let r = crate::sys::read(fd, buf.cast(), n as usize) as i32;
+    sync_errno();
+    r
+}
+
+unsafe extern "win64" fn _write(fd: i32, buf: *const u8, n: u32) -> i32 {
+    let r = crate::sys::write(fd, buf.cast(), n as usize) as i32;
+    sync_errno();
+    r
+}
+
+// setjmp/longjmp with the x64 _JUMP_BUFFER layout:
+// 0x00 Frame, 0x08 Rbx, 0x10 Rsp, 0x18 Rbp, 0x20 Rsi, 0x28 Rdi, 0x30-0x48 R12-R15,
+// 0x50 Rip, 0x58 MxCsr, 0x5c FpCsr, 0x60-0xf0 Xmm6-Xmm15.
+// longjmp restores registers directly; it doesn't run unwind handlers
+// (msvcrt does when Frame is set, for C++ destructors and __finally).
+std::arch::global_asm!(
+    ".text",
+    ".globl hematite_crt_setjmp",
+    ".p2align 4",
+    "hematite_crt_setjmp:",
+    "mov [rcx], rdx",
+    "mov [rcx+0x08], rbx",
+    "lea rax, [rsp+8]",
+    "mov [rcx+0x10], rax",
+    "mov [rcx+0x18], rbp",
+    "mov [rcx+0x20], rsi",
+    "mov [rcx+0x28], rdi",
+    "mov [rcx+0x30], r12",
+    "mov [rcx+0x38], r13",
+    "mov [rcx+0x40], r14",
+    "mov [rcx+0x48], r15",
+    "mov rax, [rsp]",
+    "mov [rcx+0x50], rax",
+    "stmxcsr [rcx+0x58]",
+    "fnstcw [rcx+0x5c]",
+    "movdqu [rcx+0x60], xmm6",
+    "movdqu [rcx+0x70], xmm7",
+    "movdqu [rcx+0x80], xmm8",
+    "movdqu [rcx+0x90], xmm9",
+    "movdqu [rcx+0xa0], xmm10",
+    "movdqu [rcx+0xb0], xmm11",
+    "movdqu [rcx+0xc0], xmm12",
+    "movdqu [rcx+0xd0], xmm13",
+    "movdqu [rcx+0xe0], xmm14",
+    "movdqu [rcx+0xf0], xmm15",
+    "xor eax, eax",
+    "ret",
+    ".globl hematite_crt_longjmp",
+    ".p2align 4",
+    "hematite_crt_longjmp:",
+    "mov eax, edx",
+    "test eax, eax",
+    "jnz 2f",
+    "mov eax, 1",
+    "2:",
+    "mov rbx, [rcx+0x08]",
+    "mov rbp, [rcx+0x18]",
+    "mov rsi, [rcx+0x20]",
+    "mov rdi, [rcx+0x28]",
+    "mov r12, [rcx+0x30]",
+    "mov r13, [rcx+0x38]",
+    "mov r14, [rcx+0x40]",
+    "mov r15, [rcx+0x48]",
+    "ldmxcsr [rcx+0x58]",
+    "fldcw [rcx+0x5c]",
+    "movdqu xmm6, [rcx+0x60]",
+    "movdqu xmm7, [rcx+0x70]",
+    "movdqu xmm8, [rcx+0x80]",
+    "movdqu xmm9, [rcx+0x90]",
+    "movdqu xmm10, [rcx+0xa0]",
+    "movdqu xmm11, [rcx+0xb0]",
+    "movdqu xmm12, [rcx+0xc0]",
+    "movdqu xmm13, [rcx+0xd0]",
+    "movdqu xmm14, [rcx+0xe0]",
+    "movdqu xmm15, [rcx+0xf0]",
+    "mov rsp, [rcx+0x10]",
+    "jmp qword ptr [rcx+0x50]",
+);
+
+extern "C" {
+    fn hematite_crt_setjmp();
+    fn hematite_crt_longjmp();
 }
