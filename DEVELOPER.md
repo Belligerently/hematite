@@ -53,9 +53,10 @@ Where things live at runtime:
 | `~/.config/hematite/settings.toml` | App settings |
 | `~/.config/hematite/history.toml` | Play history |
 | `~/.cache/hematite/packages/` | Extracted package files (safe to delete) |
+| `~/.local/share/hematite/appdata/<identity>/` | Each title's app data (`LocalState`, `RoamingState`, `TempState`, `LocalCache`): saves and settings, so don't delete it casually |
 
-`XDG_CONFIG_HOME` and `XDG_CACHE_HOME` move them, which is handy for
-throwaway test setups.
+`XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and `XDG_DATA_HOME` move them, which is
+handy for throwaway test setups.
 
 ## Tests
 
@@ -126,6 +127,9 @@ Most work on Hematite is implementing functions titles import. The loop is:
    | Structured exception handling (`RaiseException`, `RtlUnwindEx`...) | `seh.rs` |
    | WinRT core (`HSTRING`, `RoInitialize`, errors) | `winrt.rs` |
    | C++/CX runtime (`vccorlib140`: `ref new`, `Platform::Exception`, activation) | `cx.rs` |
+   | Host COM/WinRT objects and the class registry | `com.rs` |
+   | `ApplicationData`, `Package`, `StorageFolder` | `storage.rs` |
+   | `AnalyticsInfo` (device family) | `sysinfo.rs` |
    | MSVC C++ exceptions (`_CxxThrowException`, `__CxxFrameHandler3`) | `cxx.rs` |
    | C++ standard library runtime (`msvcp140`) | `stl.rs` |
    | C runtime (`msvcrt`, `ucrtbase`, `api-ms-win-crt-*`, `vcruntime140*`) | `crt/` |

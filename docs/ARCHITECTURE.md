@@ -343,11 +343,40 @@ unit tests cover the decoder and RetroArch covers the rest.
 small trampoline (`hematite_guest_call`) that saved the host registers when
 the thread entered guest code.
 
+### WinRT classes (`com.rs`, `storage.rs`, `sysinfo.rs`)
+
+Classes a title activates are host objects built with a small COM helper:
+
+- **Objects:** each interface slot is two words, the vtable and a pointer
+  back to the object, so a method finds its object from whichever
+  interface it was called on. `IUnknown`/`IInspectable` are shared, and ref
+  counting is atomic.
+- **Traps:** interfaces declare every method in vtable order. Methods not
+  written yet get a generated trap that reports
+  `Class!Interface.Method` and exits with code 70, like a missing import.
+  `QueryInterface` for an interface we don't have is reported once.
+- **Registry:** `com::activation_factory` maps class names to factories.
+  Activation through vccorlib or `RoGetActivationFactory` goes there, and
+  an unknown class is reported by name.
+
+Classes so far:
+
+- **`Windows.Storage.ApplicationData`:** the title's local, roaming,
+  temporary and cache folders, as `StorageFolder` objects (`Name`, `Path`).
+- **`Windows.ApplicationModel.Package`:** `Package.Current.InstalledLocation`,
+  the package root.
+- **`Windows.System.Profile.AnalyticsInfo`:** reports device family
+  `Windows.Xbox` (an Xbox One X) so titles take their Xbox code paths.
+
 ### Paths
 
 Guest paths are converted by `host_path`: backslashes become slashes and a
-drive letter is dropped. A real virtual file system (package root, app data,
-`C:` mapping) is still on the roadmap.
+drive letter is dropped. Hematite hands out host paths in that form
+(`C:\home\...`). Each title's app data lives in
+`$XDG_DATA_HOME/hematite/appdata/<package identity>/` (`LocalState`,
+`RoamingState`, `TempState`, `LocalCache`). A real virtual file system,
+with fixed `C:` locations and a read-only package root, is still on the
+roadmap.
 
 ## The desktop app (`hematite-gui`)
 
@@ -389,7 +418,8 @@ title runs, it can do anything your user account can.
   exception, so titles can't catch their own crashes yet.
 - SEH epilogue detection is missing, which only matters for asynchronous
   exceptions. `longjmp` doesn't run unwind handlers.
-- No graphics, audio, input, WinRT classes or UWP app model yet.
+- No graphics, audio, input or UWP app model yet, and only a few WinRT
+  classes.
 - Guest DLLs are never unloaded, and there's no `DLL_PROCESS_DETACH` or
   `DLL_THREAD_DETACH` yet.
 - Code-page conversion handles UTF-8 and Latin-1 only.

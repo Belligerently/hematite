@@ -77,8 +77,8 @@ it with Direct3D 11 and reads a controller.
 
 The order below comes from real targets: RetroArch's UWP build (see
 [compatibility/retroarch-uwp.md](compatibility/retroarch-uwp.md), 149/463
-imports at first, 350 now; it stops because its first WinRT class,
-`Windows.Storage.ApplicationData`, doesn't exist yet), plus a Visual Studio "DirectX 11 App (UWP)" template build once one
+imports at first, 350 now; it gets its app data and install folders and
+its device family, and stops at the UWP app model, `CoreApplication`), plus a Visual Studio "DirectX 11 App (UWP)" template build once one
 is available.
 
 1. **WinRT core and the C++/CX runtime.** Done: `HSTRING`, `RoInitialize`,
@@ -86,9 +86,10 @@ is available.
    (`vccorlib140_app`): `Heap::Allocate` with control blocks and weak
    references, `Platform::Object`, `Platform::Exception` and the
    `__abi_WinRTraise*` family thrown as real C++ exceptions, activation
-   entry points (they report the requested class). Next: the WinRT classes
-   titles activate, starting with `Windows.Storage.ApplicationData`
-   (RetroArch's first), and `IBoxArray`.
+   entry points, and a host COM object helper with traps for unwritten
+   methods. Classes so far: `ApplicationData` and `StorageFolder`,
+   `Package.Current`, and `AnalyticsInfo` (reports an Xbox). Next: the app
+   model (item 5), `StorageFolder`'s async file methods, and `IBoxArray`.
 2. **MSVC C++ exceptions.** Done: `_CxxThrowException`,
    `__CxxFrameHandler3` with type matching, and the vcruntime helpers
    (`__std_exception_copy`/`destroy`, `__current_exception`, `type_info`
@@ -110,7 +111,8 @@ is available.
      implementations answer for those names.
    - Map the package folder (read-only), local app data, temp and `C:` onto
      host folders.
-5. **UWP app model.** `CoreApplication::Run` with `IFrameworkView`, plus
+5. **UWP app model** (RetroArch's current stop). `CoreApplication::Run`
+   with `IFrameworkView`, plus
    `CoreWindow` backed by a real Linux window (winit) and its event loop
    (activation, size, visibility, suspend/resume).
 6. **Graphics.** Two paths, both useful:

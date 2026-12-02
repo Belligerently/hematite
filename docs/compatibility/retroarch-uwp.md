@@ -23,9 +23,10 @@ distributed by the libretro project. Hematite never redistributes it.
 | After MSVC C++ exceptions (FH3) | 318 / 463 (69%) | Same; only `__CxxFrameHandler4` is left in vcruntime. |
 | After the C++/CX runtime | 349 / 463 (75%) | `VCRUNTIME140_1_APP!__CxxFrameHandler4`. RetroArch now allocates its C++/CX objects and activates its first WinRT class, `Windows.Storage.ApplicationData` (the app's local, roaming and temp folders). That fails because no WinRT classes exist yet, and handling the resulting exception needs MSVC 2019's exception tables. It also calls `GetIBoxArrayVtable`, which still returns null. |
 | After `__CxxFrameHandler4` | 350 / 463 (76%) | No missing import is reached any more. The `Platform::Exception` from the failed `ApplicationData` activation is now thrown, matched through RetroArch's FH4 tables and caught by the C++/CX `main` wrapper, which ends the process with a fail-fast (`REGDB_E_CLASSNOTREG`), as on Windows when a class is missing. |
+| After the first WinRT classes | 350 / 463 (76%) | `Windows.ApplicationModel.Core.CoreApplication`, the UWP app model. On the way it now gets `ApplicationData.Current` (its LocalState and other folders, created under `~/.local/share/hematite/appdata/<identity>/`), `Package.Current.InstalledLocation`, and `AnalyticsInfo` (device family `Windows.Xbox`). |
 
-Next: `Windows.Storage.ApplicationData` (with the virtual file system), then
-the rest of the UWP app model.
+Next: the UWP app model (`CoreApplication.Run`, the framework view and
+`CoreWindow` on a Linux window).
 
 ## What's missing, by area
 

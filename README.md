@@ -63,8 +63,8 @@ shows exactly what each title needs and what's still missing.
 | Threads, synchronization, files, memory mapping | ✅ Working |
 | C runtime, structured exceptions, GCC and MSVC C++ exceptions (FH3 and FH4) | ✅ Working |
 | `.appx` / `.msix` packages, desktop app | ✅ Working |
-| WinRT core, C++/CX runtime | 🚧 In progress |
-| WinRT classes (`ApplicationData`...), C++ standard library | ⏳ Next |
+| WinRT core, C++/CX runtime, WinRT classes (app data, package, device info) | 🚧 In progress |
+| UWP app model (`CoreApplication`, windows), C++ standard library | ⏳ Next |
 | UWP app model (windows), Direct3D 11 → Vulkan | ⏳ Planned |
 | Audio, controllers | ⏳ Planned |
 | Retail games | 🔬 Research |

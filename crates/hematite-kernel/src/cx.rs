@@ -845,6 +845,15 @@ unsafe fn activation_factory(name: &str, iid: *const u8, out: *mut u64) -> HRESU
         return E_POINTER;
     }
     *out = 0;
+    if let Some(factory) = crate::com::activation_factory(name) {
+        let hr = if iid.is_null() {
+            E_POINTER
+        } else {
+            crate::com::query(factory, &read_guid(iid), out)
+        };
+        crate::com::release(factory);
+        return hr;
+    }
     let iid = if iid.is_null() {
         String::new()
     } else {

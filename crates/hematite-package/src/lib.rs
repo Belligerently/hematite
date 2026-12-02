@@ -137,6 +137,15 @@ pub struct Title {
     pub kind: TitleKind,
 }
 
+/// The identity that keys a title's data folders: the manifest's
+/// `Identity Name`, or the program name for loose executables.
+pub fn identity(title: &Title) -> String {
+    match &title.kind {
+        TitleKind::Package(m) => m.identity_name.clone(),
+        TitleKind::LooseExe => title.name.clone(),
+    }
+}
+
 /// Resolve a user-supplied path (package dir, package file or exe) to a title.
 pub fn open(path: &Path) -> Result<Title, String> {
     if path.is_file() && appx::is_package_file(path) {

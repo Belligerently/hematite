@@ -10,6 +10,7 @@
 //! Anything not listed in [`resolve`] is reported by the loader as an
 //! unimplemented import the first time the guest calls it.
 
+mod com;
 pub mod crt;
 mod cx;
 mod cxx;
@@ -19,8 +20,10 @@ mod kernel32;
 mod process;
 pub mod seh;
 mod stl;
+mod storage;
 mod sync;
 mod sys;
+mod sysinfo;
 pub mod system;
 mod winrt;
 
@@ -125,6 +128,8 @@ pub fn is_host_dll(dll: &str) -> bool {
         .iter()
         .any(|p| f.starts_with(p))
 }
+
+pub use storage::set_package;
 
 /// Let titles load the DLLs they ship (SDL2, zlib, emulator cores...) from
 /// the executable's folder. Call before `hematite_loader::load`.
