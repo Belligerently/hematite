@@ -93,7 +93,7 @@ together and [docs/ROADMAP.md](docs/ROADMAP.md) for what's next.
 | `crates/hematite-cli` | `hematite` command and end-to-end tests |
 | `crates/hematite-gui` | Desktop app |
 | `build-support/version.rs` | Stamps the build version into the binaries |
-| `tools/` | Maintenance scripts (logo tracing) |
+| `tools/` | Maintenance scripts (logo geometry and assets) |
 | `tests/homebrew` | Windows test programs built from source with mingw |
 | `docs/compatibility` | Per-title findings (e.g. RetroArch) |
 | `docs/releases` | Release notes, one file per version |
@@ -190,11 +190,13 @@ XDG_CONFIG_HOME=/tmp/hm-shots HEMATITE_GUI_SCREENSHOT=shot.ppm \
 magick shot.ppm -strip docs/images/screenshot-library-dark.png
 ```
 
-**The logo** is traced from flat-shaded artwork by `tools/trace_logo.py`
-(needs Pillow). It writes `docs/images/logo.svg` and PNGs, plus the GUI's
-`assets/logo-mask.png` (grayscale shading, tinted by the accent color at
-draw time) and `assets/logo-icon.png` (the window icon). The script header
-lists where each output goes.
+**The logo** lives in `docs/images/logo.svg`: a circle split into four pieces
+by a perfectly symmetric H, built from circle arcs and smooth curves. It was
+generated from the original artwork by `tools/geometric_logo.py <art.png>
+<out.svg>`, which fits an exact circle and averages the four mirrored copies of
+each gap curve. After changing the SVG, run `tools/logo_assets.sh` to render the
+PNGs, the window icon (`crates/hematite-gui/assets/logo-icon.png`) and the
+accent-tintable mask the app draws (`assets/logo-mask.png`).
 
 ## Code style
 
