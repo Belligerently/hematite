@@ -25,24 +25,36 @@ distributed by the libretro project. Hematite never redistributes it.
 | After `__CxxFrameHandler4` | 350 / 463 (76%) | No missing import is reached any more. The `Platform::Exception` from the failed `ApplicationData` activation is now thrown, matched through RetroArch's FH4 tables and caught by the C++/CX `main` wrapper, which ends the process with a fail-fast (`REGDB_E_CLASSNOTREG`), as on Windows when a class is missing. |
 | After the first WinRT classes | 350 / 463 (76%) | `Windows.ApplicationModel.Core.CoreApplication`, the UWP app model. On the way it now gets `ApplicationData.Current` (its LocalState and other folders, created under `~/.local/share/hematite/appdata/<identity>/`), `Package.Current.InstalledLocation`, and `AnalyticsInfo` (device family `Windows.Xbox`). |
 | After the UWP app model | 352 / 463 (76%) | `dxgi!CreateDXGIFactory1`: video driver setup. RetroArch runs its view through `CoreApplication::Run` in a real window, handles `Activated`, creates its directory tree in LocalState, reads its resolution from `HdmiDisplayInformation` (through a `RunAsync` round trip), its language from `GlobalizationPreferences`, enters its main loop and polls XInput (no controllers yet). |
+| After GL ES passthrough | 355 / 463 (77%) | **Draws its menu.** With `video_driver = "gl"` and the desktop device family (see below), RetroArch renders its Ozone menu through the host's GL ES (it's been seen on an NVIDIA RTX 5070 Ti, GL ES 3.2). It runs without audio and controllers for now. As an Xbox it insists on Direct3D 11, which reports "no adapters" and makes it fall back by restarting. |
 
-Next: graphics. RetroArch's video drivers want DXGI and Direct3D 11 (its own
-D3D11 driver, or GL through the ANGLE DLLs it ships).
+Next: controllers and keyboard input, audio, then cores and content.
+
+## Running it today
+
+1. Run it once so it creates its data folder:
+   `hematite run RetroArch-msvc2019-UWP_x64.appx` (it exits on the first run).
+2. In `~/.local/share/hematite/appdata/1e4cf179-f3c2-404f-b9f3-cb2070a5aad8/LocalState/retroarch.cfg`,
+   set `video_driver = "gl"`.
+3. Run it as a Windows PC rather than an Xbox (on Xbox, RetroArch always
+   uses Direct3D 11):
+   `HEMATITE_DEVICE_FAMILY=Windows.Desktop hematite run RetroArch-msvc2019-UWP_x64.appx`
+
+The menu draws; there's no sound or input yet.
 
 ## What's missing, by area
 
 | Area | Missing | Notes |
 |---|---:|---|
 | `MSVCP140_APP` (C++ standard library) | 81 → 72 | iostreams, `std::` helpers and the Concurrency task runtime (PPL). Done: the C threading layer (`_Mtx_*`, `_Cnd_*`) and `_To_wide`. Left: C++ class members. Microsoft's STL is open source (Apache-2.0 WITH LLVM-exception), which documents behavior. |
-| `libGLESv2` / `libEGL` (ANGLE) | ~~83~~ 0 | Shipped *inside* the package and now loaded from it. ANGLE translates GL ES to Direct3D 11, so running it needs D3D11. The alternative, implementing EGL/GLES natively on the host's GL, remains a big shortcut for RetroArch's GL drivers. |
+| `libGLESv2` / `libEGL` (ANGLE) | ~~83~~ 0 | Shipped inside the package, but not loaded: Hematite answers for both names with the host's EGL and GL ES. |
 | `vccorlib140_app` (C++/CX runtime) | ~~34~~ 0 | Done: `Heap` allocation with control blocks, `Platform::Object`/`Delegate`, `Platform::Exception` and all `__abi_WinRTraise*`, `__abi_translateCurrentException`, activation entry points, `GetIidsFn`, `Rect` properties. `GetIBoxArrayVtable` exists but returns null. |
 | `WS2_32` (sockets) | 25 | Maps closely onto Linux sockets (netplay, updater). |
 | WinRT core (`api-ms-win-core-winrt*`, COM) | 15 → 1 | Done: `HSTRING` functions, `RoInitialize`, error reporting, `CoTaskMem*`. Left: `CoCreateFreeThreadedMarshaler`. |
 | Kernel (`api-ms-win-core-*`) | ~~30~~ 1 | Done: SList, condition variables, `InitOnceBegin/Complete`, `Find*File`, the `*FromApp` file functions, file mapping, time conversion, memory status. Left: `CoCreateFreeThreadedMarshaler` (WinRT). |
 | C runtime (`api-ms-win-crt-*`) | ~~25~~ 0 | Done: `strtok`, `*_s` variants, `strftime`/`mktime`/`localtime`, `sscanf`, `_lseek`, `wcstombs`/`mbstowcs`, `rand`... |
 | `VCRUNTIME140(_1)_APP` | ~~8~~ 0 | Done: `_CxxThrowException`, `__CxxFrameHandler4` (and 3), `__std_exception_copy/destroy`, `__current_exception*`, `_purecall`, `__intrinsic_setjmp`. |
-| Graphics | 6 | `d3d11`, `dxgi`, `d3d12` (device creation), `D3DCompiler_47`. |
-| Audio / input | ~~3~~ 1 | `XAudio2_9`. `XInputUap` is answered (no controllers connected yet). |
+| Graphics | ~~6~~ 4 | `dxgi` and `D3D11CreateDevice` answer "no adapters"/"unsupported". Left: `d3d12` (device creation, root signatures) and `D3DCompiler_47`. |
+| Audio / input | ~~3~~ 0 | `XAudio2Create` reports no audio device; `XInputUap` reports no controllers. Real audio and input are next. |
 
 ## Bundled Microsoft DLLs
 

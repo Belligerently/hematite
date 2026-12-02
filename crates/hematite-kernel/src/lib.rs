@@ -12,12 +12,15 @@
 
 mod appmodel;
 mod asyncop;
+mod audio;
 mod collections;
 mod com;
 pub mod crt;
 mod cx;
 mod cxx;
 mod files;
+mod gles;
+mod graphics;
 mod handles;
 mod input;
 mod kernel32;
@@ -58,6 +61,16 @@ pub fn dll_family(dll: &str) -> String {
     if stem.starts_with("xinput") {
         return "xinput".into();
     }
+    if stem.starts_with("xaudio2") {
+        return "xaudio".into();
+    }
+    // ANGLE: answered with the host's GL ES (see gles.rs).
+    if stem == "libegl" {
+        return "egl".into();
+    }
+    if stem == "libglesv2" {
+        return "gles".into();
+    }
     if stem.starts_with("api-ms-win-crt-") {
         return "crt".into();
     }
@@ -75,7 +88,10 @@ pub fn dll_family(dll: &str) -> String {
 /// else is a guest DLL the loader maps from disk.
 pub fn is_host_dll(dll: &str) -> bool {
     let family = dll_family(dll);
-    if matches!(family.as_str(), "kernel" | "crt" | "vccorlib" | "msvcp") {
+    if matches!(
+        family.as_str(),
+        "kernel" | "crt" | "vccorlib" | "msvcp" | "egl" | "gles"
+    ) {
         return true;
     }
     let f = family.as_str();
@@ -157,13 +173,20 @@ pub fn resolve(dll: &str, name: &str) -> Option<ExportAddr> {
         "vccorlib" => winrt::resolve_vccorlib(name),
         "msvcp" => stl::resolve(name),
         "xinput" => input::resolve(name),
+        "egl" => gles::resolve_egl(name),
+        "dxgi" | "d3d11" => graphics::resolve(name),
+        "xaudio" => audio::resolve(name),
+        "gles" => gles::gl_lookup(name),
         _ => None,
     }
 }
 
-/// Look up an export imported by ordinal. None are implemented yet.
-pub fn resolve_ordinal(_dll: &str, _ordinal: u16) -> Option<ExportAddr> {
-    None
+/// Look up an export imported by ordinal.
+pub fn resolve_ordinal(dll: &str, ordinal: u16) -> Option<ExportAddr> {
+    match dll_family(dll).as_str() {
+        "xaudio" => audio::resolve_ordinal(ordinal),
+        _ => None,
+    }
 }
 
 /// Resolve a PE import entry; this is the resolver the loader is given.

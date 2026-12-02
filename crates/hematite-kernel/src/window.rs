@@ -132,6 +132,48 @@ pub(crate) fn size() -> (f32, f32) {
     })
 }
 
+/// The window's client size in physical pixels (what a GL surface needs).
+pub(crate) fn physical_size() -> (u32, u32) {
+    STATE.with(|s| {
+        s.borrow()
+            .as_ref()
+            .and_then(|st| st.host.window.as_ref())
+            .map(|w| {
+                let p = w.inner_size();
+                (p.width.max(1), p.height.max(1))
+            })
+            .unwrap_or((DEFAULT_SIZE.0 as u32, DEFAULT_SIZE.1 as u32))
+    })
+}
+
+/// Native handles for rendering into the window.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Native {
+    Wayland { display: usize, surface: usize },
+    Xlib { display: usize, window: u64 },
+}
+
+pub(crate) fn native() -> Option<Native> {
+    use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
+    STATE.with(|s| {
+        let s = s.borrow();
+        let w = s.as_ref()?.host.window.as_ref()?;
+        let display = w.display_handle().ok()?.as_raw();
+        let window = w.window_handle().ok()?.as_raw();
+        match (display, window) {
+            (RawDisplayHandle::Wayland(d), RawWindowHandle::Wayland(h)) => Some(Native::Wayland {
+                display: d.display.as_ptr() as usize,
+                surface: h.surface.as_ptr() as usize,
+            }),
+            (RawDisplayHandle::Xlib(d), RawWindowHandle::Xlib(h)) => Some(Native::Xlib {
+                display: d.display.map_or(0, |p| p.as_ptr() as usize),
+                window: h.window,
+            }),
+            _ => None,
+        }
+    })
+}
+
 /// Close the window (the title called `CoreWindow::Close` or is exiting).
 pub(crate) fn close() {
     STATE.with(|s| {

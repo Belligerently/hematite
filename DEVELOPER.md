@@ -134,6 +134,8 @@ Most work on Hematite is implementing functions titles import. The loop is:
    | The host window behind `CoreWindow` (winit) | `window.rs` |
    | `IAsyncAction`, string collections | `asyncop.rs`, `collections.rs` |
    | XInput | `input.rs` |
+   | GL ES and EGL on the host (for ANGLE), generated wrappers | `gles.rs`, `gles_gen.rs` (`tools/gen_gles.py`) |
+   | DXGI/D3D11 entry points before Direct3D, XAudio2 | `graphics.rs`, `audio.rs` |
    | MSVC C++ exceptions (`_CxxThrowException`, `__CxxFrameHandler3`) | `cxx.rs` |
    | C++ standard library runtime (`msvcp140`) | `stl.rs` |
    | C runtime (`msvcrt`, `ucrtbase`, `api-ms-win-crt-*`, `vcruntime140*`) | `crt/` |

@@ -77,8 +77,8 @@ it with Direct3D 11 and reads a controller.
 
 The order below comes from real targets: RetroArch's UWP build (see
 [compatibility/retroarch-uwp.md](compatibility/retroarch-uwp.md), 149/463
-imports at first, 352 now; it runs its UWP view in a real window, enters
-its main loop and stops at video setup, `dxgi!CreateDXGIFactory1`), plus a Visual Studio "DirectX 11 App (UWP)" template build once one
+imports at first, 355 now; it draws its menu through GL ES passthrough
+when it runs as a desktop device family), plus a Visual Studio "DirectX 11 App (UWP)" template build once one
 is available.
 
 1. **WinRT core and the C++/CX runtime.** Done: `HSTRING`, `RoInitialize`,
@@ -120,10 +120,9 @@ is available.
    `CoreWindow` backed by a real Linux window (winit) and its event loop
    (activation, size, visibility, suspend/resume).
 6. **Graphics.** Two paths, both useful:
-   - **GL ES passthrough:** RetroArch ships ANGLE (`libEGL`/`libGLESv2`,
-     GL ES on top of D3D11). Implementing EGL/GL ES natively on the host's
-     Mesa is far smaller than D3D11 and would give RetroArch's GL drivers a
-     fast path.
+   - **GL ES passthrough** (done): titles that ship ANGLE (`libEGL`/
+     `libGLESv2`, GL ES on top of D3D11) get the host's EGL and GL ES
+     instead. RetroArch draws its menu this way.
    - **Direct3D 11 → Vulkan:** device, swap chain and render-target clear
      first, then buffers, textures, shaders (DXBC to SPIR-V) and draws.
      DXVK's design (zlib-licensed) is the reference.

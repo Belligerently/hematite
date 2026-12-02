@@ -31,10 +31,9 @@ It's built Linux-first and open source from day one, with a desktop app that
 shows exactly what each title needs and what's still missing.
 
 > [!IMPORTANT]
-> **Hematite is pre-alpha.** It runs test programs and gets real homebrew
-> (RetroArch's UWP build) to open its window and run its main loop, but it
-> can't run games yet: there is no graphics, audio or controller support so
-> far. See the
+> **Hematite is pre-alpha.** It runs test programs and real homebrew
+> (RetroArch's UWP build) as far as drawing its menu, but it can't run
+> games yet: there is no audio, controller or Direct3D support so far. See the
 > [roadmap](docs/ROADMAP.md).
 
 ## Features
@@ -66,13 +65,13 @@ shows exactly what each title needs and what's still missing.
 | `.appx` / `.msix` packages, desktop app | ✅ Working |
 | WinRT core, C++/CX runtime, WinRT classes (app data, package, device info) | 🚧 In progress |
 | UWP app model (`CoreApplication`, windows) | ✅ Working |
-| Graphics (Direct3D 11 → Vulkan, GL ES), C++ standard library | ⏳ Next |
-| Audio, controllers | ⏳ Planned |
+| GL ES graphics (titles that ship ANGLE) | ✅ Working |
+| Audio, controllers, Direct3D 11 → Vulkan | ⏳ Next |
 | Retail games | 🔬 Research |
 
 Real-world progress is tracked per title. RetroArch's UWP build currently
-opens its window and runs its main loop, with 352 of its 463 imports linked:
-269 to Hematite and 83 to the ANGLE DLLs it ships (see
+draws its menu through GL ES passthrough, with 355 of its 463 imports
+answered by Hematite (see
 [docs/compatibility/retroarch-uwp.md](docs/compatibility/retroarch-uwp.md)).
 
 ## Getting Hematite

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! WinRT collections handed to titles: read-only string lists
-//! (`IVectorView<String>`, iterable with `IIterable`/`IIterator`).
+//! (`IVectorView<String>`, iterable with `IIterable`/`IIterator`), and
+//! empty lists of any element type.
 //!
 //! Generic WinRT interfaces have IIDs derived from their type signature
 //! (SHA-1 over `pinterface({piid};string)`); the ones below were computed
@@ -126,6 +127,180 @@ unsafe extern "win64" fn get_many(this: u64, start: u32, capacity: u32, out: *mu
     fill(items(this), start as usize, capacity, out, actual)
 }
 
+// ------------------------------------------------------------------ empty lists
+
+/// The three IIDs of a generic list type: `IVectorView<T>`, `IIterable<T>`,
+/// `IIterator<T>`.
+pub(crate) struct ListIids {
+    pub name: &'static str,
+    pub view: Guid,
+    pub iterable: Guid,
+    pub iterator: Guid,
+}
+
+pub(crate) const PACKAGE_LIST: ListIids = ListIids {
+    name: "Windows.Foundation.Collections.IVectorView`1<Windows.ApplicationModel.Package>",
+    view: guid(
+        0x0263c4d4,
+        0x195c,
+        0x5dc5,
+        [0xa7, 0xca, 0x68, 0x06, 0xce, 0xca, 0x42, 0x0b],
+    ),
+    iterable: guid(
+        0x69ad6aa7,
+        0x0c49,
+        0x5f27,
+        [0xa5, 0xeb, 0xef, 0x4d, 0x59, 0x46, 0x7b, 0x6d],
+    ),
+    iterator: guid(
+        0x0217f069,
+        0x025c,
+        0x5ee6,
+        [0xa8, 0x7f, 0xe7, 0x82, 0xe3, 0xb6, 0x23, 0xae],
+    ),
+};
+
+/// Known list types, so an empty view's iterator can find its IIDs.
+const LIST_TYPES: [&ListIids; 1] = [&PACKAGE_LIST];
+
+/// An empty `IVectorView<T>` (one reference). Its data is the view's IID,
+/// which `First` uses to build a matching iterator.
+pub(crate) fn empty_vector(iids: &'static ListIids) -> u64 {
+    static CLASSES: Mutex<Vec<(Guid, &'static ClassInfo)>> = Mutex::new(Vec::new());
+    let mut classes = CLASSES.lock().unwrap_or_else(|e| e.into_inner());
+    let class = match classes.iter().find(|c| c.0 == iids.view) {
+        Some(c) => c.1,
+        None => {
+            let class: &'static ClassInfo = Box::leak(Box::new(ClassInfo::new(Class {
+                name: iids.name,
+                interfaces: vec![
+                    Interface {
+                        name: "IVectorView<T>",
+                        iid: iids.view,
+                        methods: vec![
+                            ("GetAt", p!(empty_get_at)),
+                            ("get_Size", p!(empty_size)),
+                            ("IndexOf", p!(empty_index_of)),
+                            ("GetMany", p!(empty_get_many)),
+                        ],
+                    },
+                    Interface {
+                        name: "IIterable<T>",
+                        iid: iids.iterable,
+                        methods: vec![("First", p!(empty_first))],
+                    },
+                ],
+            })));
+            classes.push((iids.view, class));
+            class
+        }
+    };
+    com::create(class, iids.view)
+}
+
+unsafe extern "win64" fn empty_get_at(_this: u64, _index: u32, out: *mut usize) -> HRESULT {
+    if !out.is_null() {
+        *out = 0;
+    }
+    E_BOUNDS
+}
+
+unsafe extern "win64" fn empty_size(_this: u64, out: *mut u32) -> HRESULT {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    *out = 0;
+    S_OK
+}
+
+unsafe extern "win64" fn empty_index_of(_this: u64, _value: usize, index: *mut u32, found: *mut u8) -> HRESULT {
+    if index.is_null() || found.is_null() {
+        return E_POINTER;
+    }
+    *index = 0;
+    *found = 0;
+    S_OK
+}
+
+unsafe extern "win64" fn empty_get_many(
+    _this: u64,
+    _start: u32,
+    _capacity: u32,
+    _out: usize,
+    actual: *mut u32,
+) -> HRESULT {
+    if actual.is_null() {
+        return E_POINTER;
+    }
+    *actual = 0;
+    S_OK
+}
+
+/// `First()`: an iterator that's already at the end.
+unsafe extern "win64" fn empty_first(this: u64, out: *mut u64) -> HRESULT {
+    static CLASSES: Mutex<Vec<(Guid, &'static ClassInfo)>> = Mutex::new(Vec::new());
+    if out.is_null() {
+        return E_POINTER;
+    }
+    let view_iid = *com::data::<Guid>(this);
+    let iterator = {
+        let classes = CLASSES.lock().unwrap_or_else(|e| e.into_inner());
+        classes.iter().find(|c| c.0 == view_iid).map(|c| c.1)
+    };
+    let iterator = match iterator {
+        Some(c) => c,
+        None => {
+            let iids = LIST_TYPES
+                .into_iter()
+                .find(|l| l.view == view_iid)
+                .expect("known list type");
+            let class: &'static ClassInfo = Box::leak(Box::new(ClassInfo::new(Class {
+                name: iids.name,
+                interfaces: vec![Interface {
+                    name: "IIterator<T>",
+                    iid: iids.iterator,
+                    methods: vec![
+                        ("get_Current", p!(empty_current)),
+                        ("get_HasCurrent", p!(empty_false)),
+                        ("MoveNext", p!(empty_false)),
+                        ("GetMany", p!(empty_iter_get_many)),
+                    ],
+                }],
+            })));
+            CLASSES
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push((view_iid, class));
+            class
+        }
+    };
+    *out = com::create(iterator, ());
+    S_OK
+}
+
+unsafe extern "win64" fn empty_current(_this: u64, out: *mut usize) -> HRESULT {
+    if !out.is_null() {
+        *out = 0;
+    }
+    E_BOUNDS
+}
+
+unsafe extern "win64" fn empty_false(_this: u64, out: *mut u8) -> HRESULT {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    *out = 0;
+    S_OK
+}
+
+unsafe extern "win64" fn empty_iter_get_many(_this: u64, _capacity: u32, _out: usize, actual: *mut u32) -> HRESULT {
+    if actual.is_null() {
+        return E_POINTER;
+    }
+    *actual = 0;
+    S_OK
+}
+
 // ------------------------------------------------------------------ iterator
 
 struct Cursor {
@@ -241,6 +416,19 @@ mod tests {
                 move_next(it, &mut more);
             }
             assert_eq!(seen, ["en-US", "de-DE"]);
+            let empty = empty_vector(&PACKAGE_LIST);
+            let mut n = 9;
+            empty_size(empty, &mut n);
+            let mut it2 = 0u64;
+            let mut iterable2 = 0u64;
+            assert_eq!(com::query(empty, &PACKAGE_LIST.iterable, &mut iterable2), S_OK);
+            empty_first(iterable2, &mut it2);
+            let mut more2 = 1u8;
+            empty_false(it2, &mut more2);
+            assert_eq!((n, more2), (0, 0));
+            com::release(it2);
+            com::release(iterable2);
+            com::release(empty);
             com::release(it);
             com::release(iterable);
             com::release(v);

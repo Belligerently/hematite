@@ -83,8 +83,9 @@ const FAKE_MODULE_BASE: usize = 0x7ff0_0000_0000;
 static MODULES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 fn module_handle(dll: &str) -> Option<usize> {
-    let family = crate::dll_family(dll);
-    if !matches!(family.as_str(), "kernel" | "crt" | "vccorlib" | "msvcp") {
+    // Every DLL the host answers for (kernel, C runtime, ANGLE's GL ES...)
+    // has a handle, so LoadLibrary + GetProcAddress reach our exports.
+    if !crate::is_host_dll(dll) {
         return None;
     }
     let mut m = MODULES.lock().unwrap_or_else(|e| e.into_inner());

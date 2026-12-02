@@ -265,7 +265,7 @@ fn current_package() -> u64 {
                     ("get_Id", None),
                     ("get_InstalledLocation", f!(get_installed_location)),
                     ("get_IsFramework", f!(get_is_framework)),
-                    ("get_Dependencies", None),
+                    ("get_Dependencies", f!(get_dependencies)),
                 ],
             }],
         });
@@ -288,6 +288,15 @@ unsafe extern "win64" fn get_installed_location(_this: u64, out: *mut u64) -> HR
         return E_POINTER;
     }
     *out = storage_folder(install_dir());
+    S_OK
+}
+
+/// No framework or optional packages are installed alongside a title.
+unsafe extern "win64" fn get_dependencies(_this: u64, out: *mut u64) -> HRESULT {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    *out = crate::collections::empty_vector(&crate::collections::PACKAGE_LIST);
     S_OK
 }
 

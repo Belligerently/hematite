@@ -399,6 +399,37 @@ step ends `Run` with its HRESULT, as on Windows.
 `HEMATITE_TRACE_WINRT=1` logs every activation, `QueryInterface`,
 `RunAsync` and async completion.
 
+### Graphics (`gles.rs`, `graphics.rs`)
+
+**GL ES passthrough.** Titles that ship ANGLE (`libEGL.dll`,
+`libGLESv2.dll`: GL ES implemented on Direct3D 11) get the host's EGL and
+GL ES instead; those two names belong to the host like system DLLs.
+
+- **GL ES:** `tools/gen_gles.py` turns Khronos' `gl.xml` into
+  `gles_gen.rs`: a wrapper for every GL ES 2.0-3.2 command (plus the
+  extensions titles name) with the Windows calling convention, calling the
+  host function (looked up on first use) with the System V one. Rust does
+  the argument conversion; the generator only needs exact types. Debug
+  callbacks are ignored, since a guest function can't be called with the
+  host's convention.
+- **EGL** is translated by hand. There's one display, on the host window's
+  Wayland or X11 connection, whatever platform the title asks for (ANGLE's
+  D3D11). `eglCreateWindowSurface` receives the title's `CoreWindow`; it
+  creates a `wl_egl_window` (Wayland) or uses the X11 window, and Wayland
+  EGL windows are resized to follow the host window before each swap.
+  ANGLE-only attributes are dropped. `eglQueryString(EGL_EXTENSIONS)` adds
+  ANGLE's platform extensions, which titles check for.
+- `LoadLibrary("libGLESv2.dll")` + `GetProcAddress` works too: every name
+  the host answers for gets a module handle.
+
+**Before Direct3D.** DXGI hands out a real factory that lists no adapters,
+and `D3D11CreateDevice` and swap chains report `DXGI_ERROR_UNSUPPORTED`:
+what Windows says without a usable GPU. `XAudio2Create` reports no audio
+device. Titles handle both and carry on.
+
+`HEMATITE_SCREENSHOT=frame.ppm` saves the frame a GL title presents after
+about three seconds (read back from its own surface).
+
 ### Paths
 
 Guest paths are converted by `host_path`: backslashes become slashes and a
@@ -449,7 +480,8 @@ title runs, it can do anything your user account can.
   exception, so titles can't catch their own crashes yet.
 - SEH epilogue detection is missing, which only matters for asynchronous
   exceptions. `longjmp` doesn't run unwind handlers.
-- No graphics, audio or input yet (XInput reports no controllers).
+- No Direct3D, audio or input yet (XInput reports no controllers); GL ES
+  titles render.
 - Guest DLLs are never unloaded, and there's no `DLL_PROCESS_DETACH` or
   `DLL_THREAD_DETACH` yet.
 - Code-page conversion handles UTF-8 and Latin-1 only.

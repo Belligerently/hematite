@@ -6,6 +6,10 @@
 //! Titles check the device family to pick their Xbox code paths, so
 //! Hematite reports an Xbox One X (`Windows.Xbox`, device form
 //! `Xbox One X`) running a Windows 10 based system.
+//!
+//! `HEMATITE_DEVICE_FAMILY=Windows.Desktop` reports a Windows PC instead,
+//! for titles whose Xbox paths need something Hematite lacks (RetroArch
+//! insists on Direct3D 11 on Xbox, but runs GL on a PC).
 
 use std::sync::OnceLock;
 
@@ -13,6 +17,17 @@ use crate::com::{self, guid, Class, ClassInfo, Guid, Interface, E_POINTER, HRESU
 
 const DEVICE_FAMILY: &str = "Windows.Xbox";
 const DEVICE_FORM: &str = "Xbox One X";
+
+/// The reported device family and form (see the module docs).
+fn device() -> (String, &'static str) {
+    match std::env::var("HEMATITE_DEVICE_FAMILY") {
+        Ok(f) if !f.is_empty() && f != DEVICE_FAMILY => {
+            let form = if f == "Windows.Desktop" { "Desktop" } else { "Unknown" };
+            (f, form)
+        }
+        _ => (DEVICE_FAMILY.to_string(), DEVICE_FORM),
+    }
+}
 /// 10.0.19041.0, packed as Windows does: major.minor.build.revision in
 /// 16-bit fields, as a decimal string.
 const VERSION: (u64, u64, u64, u64) = (10, 0, 19041, 0);
@@ -93,11 +108,11 @@ unsafe fn string_out(out: *mut usize, s: &str) -> HRESULT {
 }
 
 unsafe extern "win64" fn get_device_form(_this: u64, out: *mut usize) -> HRESULT {
-    string_out(out, DEVICE_FORM)
+    string_out(out, device().1)
 }
 
 unsafe extern "win64" fn get_device_family(_this: u64, out: *mut usize) -> HRESULT {
-    string_out(out, DEVICE_FAMILY)
+    string_out(out, &device().0)
 }
 
 unsafe extern "win64" fn get_device_family_version(_this: u64, out: *mut usize) -> HRESULT {
