@@ -33,6 +33,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    let automation = automation::Automation::from_env();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Hematite")
@@ -40,9 +41,14 @@ fn main() -> ExitCode {
             .with_inner_size([1280.0, 820.0])
             .with_min_inner_size([900.0, 560.0])
             .with_icon(widgets::app_icon()),
+        // Scripted screenshot runs mustn't change the window size and
+        // other UI state the user's own runs remember.
+        persist_window: automation.is_none(),
+        persistence_path: automation
+            .as_ref()
+            .map(|_| std::env::temp_dir().join("hematite-gui-automation.ron")),
         ..Default::default()
     };
-    let automation = automation::Automation::from_env();
     let result = eframe::run_native(
         "Hematite",
         options,

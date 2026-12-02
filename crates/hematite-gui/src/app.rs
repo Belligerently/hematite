@@ -922,14 +922,14 @@ impl HematiteApp {
                     ui,
                     tile_w,
                     "Compatibility",
-                    &format!("{:.0}%", cov * 100.0),
+                    &percent(cov),
                     verdict,
                     w::coverage_color(p, cov),
                 );
                 w::stat_tile(
                     ui,
                     tile_w,
-                    "System functions",
+                    "Functions",
                     &format!("{have}/{total}"),
                     "implemented",
                     p.text,
@@ -1358,16 +1358,10 @@ impl HematiteApp {
                     }
                 });
                 ui.add_space(8.0);
-                setting_row(
-                    ui,
-                    p,
-                    "Search depth",
-                    "How many folder levels below each library folder to look in.",
-                    |ui| {
-                        ui.spacing_mut().slider_width = 110.0;
-                        ui.add(egui::Slider::new(&mut self.settings.scan_depth, 0..=8));
-                    },
-                );
+                setting_row(ui, p, "Search depth", "How many folder levels deep to look.", |ui| {
+                    ui.spacing_mut().slider_width = 110.0;
+                    ui.add(egui::Slider::new(&mut self.settings.scan_depth, 0..=8));
+                });
             });
             ui.add_space(14.0);
 
@@ -1662,9 +1656,9 @@ impl HematiteApp {
                 ui,
                 "Updates",
                 Some(if self.settings.auto_install && self.settings.check_updates {
-                    "New versions come from the project's GitHub page and install in the background."
+                    "Updates come from GitHub and install in the background."
                 } else {
-                    "New versions come from the project's GitHub page. Nothing is installed without asking."
+                    "Updates come from GitHub. Nothing installs without asking."
                 }),
             );
             setting_row(
@@ -1968,11 +1962,7 @@ impl HematiteApp {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(info).small().color(p.text_dim));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.label(
-                                    RichText::new(format!("{:.0}%", f * 100.0))
-                                        .font(theme::semibold(13.0))
-                                        .color(p.text),
-                                );
+                                ui.label(RichText::new(percent(f)).font(theme::semibold(13.0)).color(p.text));
                             });
                         });
                         ui.add_space(16.0);
@@ -2311,7 +2301,7 @@ fn title_card(ui: &mut egui::Ui, p: &Palette, t: &Title, width: f32, info: &Card
             painter.text(
                 pos2(rect.right() - 14.0, my),
                 Align2::RIGHT_CENTER,
-                format!("{:.0}%", f * 100.0),
+                percent(f),
                 theme::semibold(12.0),
                 color,
             );
@@ -2412,7 +2402,7 @@ fn title_row(ui: &mut egui::Ui, p: &Palette, t: &Title, info: &CardInfo) -> Opti
         painter.text(
             pos2(bar.right() + 12.0, cy),
             Align2::LEFT_CENTER,
-            format!("{:.0}%", f * 100.0),
+            percent(f),
             theme::semibold(12.5),
             color,
         );
@@ -2471,11 +2461,17 @@ fn drop_overlay(ctx: &egui::Context, p: &Palette) {
 /// Function name pill with ✔ / ✖ coloring.
 fn func_pill(ui: &mut egui::Ui, p: &Palette, name: &str, ok: bool) {
     let color = if ok { p.success } else { p.error };
-    let galley = ui
-        .painter()
-        .layout_no_wrap(name.to_owned(), egui::FontId::monospace(12.5), p.text);
+    // Long (mangled C++) names are cut to the row's width; hover for all of it.
+    let max_text = (ui.max_rect().width() - 34.0).max(40.0);
+    let mut job = egui::text::LayoutJob::simple_singleline(name.to_owned(), egui::FontId::monospace(12.5), p.text);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(max_text);
+    let galley = ui.painter().layout_job(job);
+    let cut = galley.elided;
     let size = vec2(galley.size().x + 34.0, 26.0);
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
+    if cut {
+        resp.on_hover_text(name);
+    }
     ui.painter().rect(
         rect,
         CornerRadius::same(7),
@@ -2533,16 +2529,26 @@ fn update_name(r: &update::Release) -> String {
     }
 }
 
-/// Label + description on the left, control on the right.
+/// Label + description on the left, control on the right. The control is
+/// placed first so the text wraps in the space left of it, never under it.
 fn setting_row(ui: &mut egui::Ui, p: &Palette, title: &str, desc: &str, control: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            ui.label(RichText::new(title).font(theme::semibold(14.0)).color(p.text));
-            ui.label(RichText::new(desc).color(p.text_dim));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            control(ui);
+            ui.add_space(16.0);
+            ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.add(egui::Label::new(RichText::new(title).font(theme::semibold(14.0)).color(p.text)).wrap());
+                ui.add(egui::Label::new(RichText::new(desc).color(p.text_dim)).wrap());
+            });
         });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
     });
+}
+
+/// A coverage fraction as a whole percent, rounded down: 461/463 is 99%,
+/// not 100%, which is kept for titles with everything implemented.
+fn percent(f: f32) -> String {
+    format!("{}%", (f.clamp(0.0, 1.0) * 100.0).floor() as u32)
 }
 
 impl eframe::App for HematiteApp {
