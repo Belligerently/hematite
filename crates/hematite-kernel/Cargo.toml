@@ -10,3 +10,4 @@ repository.workspace = true
 hematite-pe.workspace = true
 hematite-loader.workspace = true
 winit.workspace = true
+ash.workspace = true

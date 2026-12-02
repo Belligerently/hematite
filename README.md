@@ -74,7 +74,8 @@ shows exactly what each title needs and what's still missing.
 | UWP app model (`CoreApplication`, windows) | ✅ Working |
 | GL ES graphics (titles that ship ANGLE) | ✅ Working |
 | Keyboard, mouse and gamepad input, XAudio2 audio, networking (Winsock) | ✅ Working |
-| Direct3D 11 → Vulkan, loading emulator cores and games | ⏳ Next |
+| Direct3D 11 → Vulkan (device, textures and clears so far; opt-in) | 🚧 In progress |
+| Loading emulator cores and games | ⏳ Next |
 | Retail games | 🔬 Research |
 
 Real-world progress is tracked per title. RetroArch's UWP build currently

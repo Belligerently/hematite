@@ -58,16 +58,13 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
     let f: usize = match name {
         "CreateDXGIFactory" | "CreateDXGIFactory1" => create_dxgi_factory as *const () as usize,
         "CreateDXGIFactory2" => create_dxgi_factory2 as *const () as usize,
-        "D3D11CreateDevice" => d3d11_create_device as *const () as usize,
         _ => return None,
     };
     Some(f)
 }
 
 fn note() {
-    crate::com::note_once(
-        "Direct3D isn't available yet: DXGI lists no adapters and D3D11 devices are unsupported".into(),
-    );
+    crate::com::note_once("DXGI lists no adapters and has no swap chains yet".into());
 }
 
 // ------------------------------------------------------------------ DXGI factory
@@ -239,32 +236,6 @@ unsafe extern "win64" fn create_dxgi_factory(riid: *const u8, out: *mut usize) -
 /// `CreateDXGIFactory2(flags, riid, &factory)`.
 unsafe extern "win64" fn create_dxgi_factory2(_flags: u32, riid: *const u8, out: *mut usize) -> i32 {
     create_dxgi_factory(riid, out)
-}
-
-/// `D3D11CreateDevice(adapter, driverType, software, flags, levels, count,
-/// sdkVersion, &device, &level, &context)`.
-unsafe extern "win64" fn d3d11_create_device(
-    _adapter: usize,
-    _driver: u32,
-    _software: usize,
-    _flags: u32,
-    _levels: usize,
-    _count: u32,
-    _sdk: u32,
-    device: *mut usize,
-    level: *mut u32,
-    context: *mut usize,
-) -> i32 {
-    note();
-    for p in [device, context] {
-        if !p.is_null() {
-            *p = 0;
-        }
-    }
-    if !level.is_null() {
-        *level = 0;
-    }
-    DXGI_ERROR_UNSUPPORTED
 }
 
 #[cfg(test)]

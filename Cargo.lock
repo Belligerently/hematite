@@ -1497,6 +1497,7 @@ dependencies = [
 name = "hematite-kernel"
 version = "2026.12.3"
 dependencies = [
+ "ash",
  "hematite-loader",
  "hematite-pe",
  "winit",

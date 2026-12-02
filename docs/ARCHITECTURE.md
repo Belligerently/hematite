@@ -487,8 +487,20 @@ GL ES instead; those two names belong to the host like system DLLs.
   the host answers for gets a module handle.
 
 **Before Direct3D.** DXGI hands out a real factory that lists no adapters,
-and `D3D11CreateDevice` and swap chains report `DXGI_ERROR_UNSUPPORTED`:
-what Windows says without a usable GPU. Titles handle that and carry on.
+and swap chains report `DXGI_ERROR_UNSUPPORTED`: what Windows says without
+a usable GPU. Titles handle that and carry on.
+
+**Direct3D 11 on Vulkan (first steps, `d3d11.rs`).** With
+`HEMATITE_D3D11=1`, `D3D11CreateDevice` returns a feature level 11_0 device
+on the host's Vulkan GPU (`vk.rs`, through `ash`; a discrete GPU is
+preferred). It's opt-in because there are no swap chains yet: a title that
+gets a device stops falling back to its other renderers and has nowhere to
+present. What works: 2D textures (GPU images; staging textures are
+host-visible buffers), initial data, render-target views,
+`ClearRenderTargetView`, `CopyResource` and `Map`. The objects are classic
+COM (`unk.rs`: one vtable through the whole inheritance chain); every other
+method is a named trap. GPU work is submitted and waited for call by call,
+which is simple and slow; batching comes with draws.
 
 `HEMATITE_SCREENSHOT=frame.ppm` saves the frame a GL title presents three
 seconds (or `HEMATITE_SCREENSHOT_MS`) after its first one, read back from

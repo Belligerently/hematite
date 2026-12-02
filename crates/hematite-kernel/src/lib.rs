@@ -18,6 +18,7 @@ mod com;
 pub mod crt;
 mod cx;
 mod cxx;
+mod d3d11;
 mod files;
 mod gamepad;
 mod gles;
@@ -35,6 +36,8 @@ mod sync;
 mod sys;
 mod sysinfo;
 pub mod system;
+mod unk;
+mod vk;
 mod window;
 mod winrt;
 
@@ -177,7 +180,8 @@ pub fn resolve(dll: &str, name: &str) -> Option<ExportAddr> {
         "msvcp" => stl::resolve(name),
         "xinput" => input::resolve(name),
         "egl" => gles::resolve_egl(name),
-        "dxgi" | "d3d11" => graphics::resolve(name),
+        "dxgi" => graphics::resolve(name),
+        "d3d11" => d3d11::resolve(name),
         "xaudio" => audio::resolve(name),
         "ws2_32" | "wsock32" => net::resolve(name),
         "gles" => gles::gl_lookup(name),

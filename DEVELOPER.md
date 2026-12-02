@@ -82,6 +82,7 @@ them through Hematite:
 | `msvc-eh/cx.exe` | The C++/CX runtime as `/ZW` code calls it: WinRT exceptions raised and caught, HRESULT translation, `Heap::Allocate` with control blocks, activation failures, `Rect` properties |
 | `net/net.exe` | Winsock over loopback: TCP and UDP, non-blocking I/O, `WSAPoll`/`select`, options, name resolution, errors, IPv6 |
 | `audio/audio.exe` | XAudio2: engine and voices, buffer callbacks, resampling 44.1 to 48 kHz, voice state (run silently with `HEMATITE_AUDIO=off`) |
+| `d3d11/d3d11.exe` | Direct3D 11 on Vulkan (needs `HEMATITE_D3D11=1` and a Vulkan GPU, otherwise it skips): device and context, format support, a render target cleared and read back through a staging texture, initial data, texture copies |
 | `dll/main.exe` | Guest DLLs: imported functions and data, ordinals, forwarders, `DllMain`, thread attach, `LoadLibrary`/`GetProcAddress`, C++ exceptions thrown from a DLL |
 
 Test programs print `ok`/`FAIL` lines and end with `all checks passed`. Run
@@ -138,7 +139,8 @@ Most work on Hematite is implementing functions titles import. The loop is:
    | `IAsyncAction`, string collections | `asyncop.rs`, `collections.rs` |
    | Keyboard mapping, gamepads (evdev), XInput | `keys.rs`, `gamepad.rs`, `input.rs` |
    | GL ES and EGL on the host (for ANGLE), generated wrappers | `gles.rs`, `gles_gen.rs` (`tools/gen_gles.py`) |
-   | DXGI/D3D11 entry points before Direct3D | `graphics.rs` |
+   | DXGI factory (no adapters yet) | `graphics.rs` |
+   | Direct3D 11 on Vulkan: device, context, textures, views | `d3d11.rs`, `vk.rs` (Vulkan), `unk.rs` (classic COM objects) |
    | XAudio2: voices, mixer thread, PulseAudio/PipeWire output | `audio.rs` |
    | Winsock (`ws2_32`) on Linux sockets | `net.rs` |
    | MSVC C++ exceptions (`_CxxThrowException`, `__CxxFrameHandler3`) | `cxx.rs` |
@@ -188,6 +190,7 @@ a plausible success value and leave a comment explaining why.
 | `HEMATITE_TRACE_SEH=1` | Trace exception dispatch and unwinding frame by frame |
 | `HEMATITE_TRACE_WINRT=1` | Log WinRT activations, `QueryInterface` calls, `RunAsync` and async completions |
 | `HEMATITE_DEVICE_FAMILY=Windows.Desktop` | Tell the title it runs on a Windows PC (default: Xbox); `run --desktop` and the title settings set it |
+| `HEMATITE_D3D11=1` | Let `D3D11CreateDevice` succeed on Vulkan (experimental: no swap chains yet) |
 | `HEMATITE_AUDIO=off` | Mix audio silently (no audio server needed); `run --mute` sets it |
 | `HEMATITE_SCREENSHOT=frame.ppm` | Save a GL title's frame 3 s after its first (`HEMATITE_SCREENSHOT_MS` to change), and print the frame rate |
 | `HEMATITE_INPUT="2500:Down,3000:click=600;330"` | Play input after the window opens (ms): key names, `move=x;y`, `click=x;y`, `wheel=n` (DIPs) |

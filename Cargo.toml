@@ -22,6 +22,8 @@ hematite-kernel = { path = "crates/hematite-kernel" }
 hematite-package = { path = "crates/hematite-package" }
 # Same version eframe uses, so the GUI and the guest share one build.
 winit = "0.30"
+# Vulkan bindings for the Direct3D implementation (libvulkan is loaded at run time).
+ash = "0.38"
 
 [profile.release]
 debug = 1

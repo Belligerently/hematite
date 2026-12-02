@@ -275,6 +275,45 @@ fn xaudio2_mixes_and_calls_back() {
     );
 }
 
+/// The Direct3D 11 test; it prints a skip when there's no Vulkan GPU.
+fn build_d3d11() -> Option<PathBuf> {
+    static BUILT: OnceLock<Option<PathBuf>> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            build_titles()?;
+            let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/homebrew/d3d11");
+            let ok = Command::new("make")
+                .arg("-C")
+                .arg(&dir)
+                .arg("all")
+                .output()
+                .is_ok_and(|o| o.status.success());
+            if !ok {
+                eprintln!("skipping: could not build the Direct3D 11 test (mingw's libd3d11.a missing?)");
+                return None;
+            }
+            Some(dir.join("build/d3d11.exe"))
+        })
+        .clone()
+}
+
+#[test]
+fn d3d11_clears_and_reads_back() {
+    let Some(exe) = build_d3d11() else { return };
+    let out = hematite()
+        .arg("run")
+        .arg(&exe)
+        .env("HEMATITE_D3D11", "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && stdout.contains("all checks passed") && !stdout.contains("FAIL"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 #[test]
 fn winsock_over_loopback() {
     let Some(_) = build_titles() else { return };

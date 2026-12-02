@@ -296,7 +296,7 @@ static ARENA: Mutex<Arena> = Mutex::new(Arena {
     size: 0,
 });
 
-fn trap(what: String) -> usize {
+pub(crate) fn trap(what: String) -> usize {
     let info = Box::leak(what.into_boxed_str());
     let info = Box::leak(Box::new((info.as_ptr() as usize, info.len())));
     let mut code = vec![0x48, 0xb9];
