@@ -79,6 +79,7 @@ them through Hematite:
 | `eh/eh.exe` | C++ exceptions through Windows SEH: unwinding, destructors, rethrow, threads |
 | `eh/unhandled.exe` | Unhandled exceptions reach the filter and set the exit code |
 | `msvc-eh/msvc-eh.exe` | C++ exceptions through the Microsoft ABI (built with Clang + lld-link): base-class matching, catch by value/reference/pointer, rethrow, throwing from and inside catch blocks, object lifetimes, threads |
+| `msvc-eh/stl.exe` | The C++ library runtime as MSVC code calls it: `std::_X*` exceptions caught by base class, `exception_ptr` copies and rethrow, Concurrency chores and context callbacks, the "C" locale and `ctype<char>`, a `streambuf` with an `ostream` (width, fill, `boolalpha`, hex) and an `istream` reading doubles |
 | `msvc-eh/cx.exe` | The C++/CX runtime as `/ZW` code calls it: WinRT exceptions raised and caught, HRESULT translation, `Heap::Allocate` with control blocks, activation failures, `Rect` properties |
 | `net/net.exe` | Winsock over loopback: TCP and UDP, non-blocking I/O, `WSAPoll`/`select`, options, name resolution, errors, IPv6 |
 | `audio/audio.exe` | XAudio2: engine and voices, buffer callbacks, resampling 44.1 to 48 kHz, voice state (run silently with `HEMATITE_AUDIO=off`) |
@@ -144,7 +145,7 @@ Most work on Hematite is implementing functions titles import. The loop is:
    | XAudio2: voices, mixer thread, PulseAudio/PipeWire output | `audio.rs` |
    | Winsock (`ws2_32`) on Linux sockets | `net.rs` |
    | MSVC C++ exceptions (`_CxxThrowException`, `__CxxFrameHandler3`) | `cxx.rs` |
-   | C++ standard library runtime (`msvcp140`) | `stl.rs` |
+   | C++ standard library runtime (`msvcp140`): threads, exceptions and `exception_ptr`, Concurrency (PPL), streams and locales | `stl.rs`, `stlexc.rs`, `ppl.rs`, `iostream.rs` |
    | C runtime (`msvcrt`, `ucrtbase`, `api-ms-win-crt-*`, `vcruntime140*`) | `crt/` |
 
    DLL names are grouped into families in `hematite-kernel/src/lib.rs`

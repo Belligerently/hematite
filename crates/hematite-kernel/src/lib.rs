@@ -25,12 +25,15 @@ mod gles;
 mod graphics;
 mod handles;
 mod input;
+mod iostream;
 mod kernel32;
 mod keys;
 mod net;
+mod ppl;
 mod process;
 pub mod seh;
 mod stl;
+mod stlexc;
 mod storage;
 mod sync;
 mod sys;
@@ -177,7 +180,10 @@ pub fn resolve(dll: &str, name: &str) -> Option<ExportAddr> {
         "kernel" => kernel32::resolve(name),
         "crt" => crt::resolve(name),
         "vccorlib" => winrt::resolve_vccorlib(name),
-        "msvcp" => stl::resolve(name),
+        "msvcp" => stl::resolve(name)
+            .or_else(|| stlexc::resolve(name))
+            .or_else(|| ppl::resolve(name))
+            .or_else(|| iostream::resolve(name)),
         "xinput" => input::resolve(name),
         "egl" => gles::resolve_egl(name),
         "dxgi" => graphics::resolve(name),

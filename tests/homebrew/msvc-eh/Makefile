@@ -1,5 +1,5 @@
-# MSVC-ABI C++ exceptions (_CxxThrowException / __CxxFrameHandler3) and the
-# C++/CX runtime (vccorlib140_app), built
+# MSVC-ABI C++ exceptions (_CxxThrowException / __CxxFrameHandler3), the
+# C++/CX runtime (vccorlib140_app) and the C++ library runtime (msvcp140), built
 # with Clang for the x86_64-pc-windows-msvc target and linked with lld-link
 # against mingw-w64's import libraries. No Microsoft SDK, headers or
 # libraries are used (Fedora: clang lld mingw64-crt).
@@ -14,7 +14,7 @@ LDFLAGS   := /nologo /entry:start /subsystem:console /nodefaultlib \
              /libpath:$(MINGW_LIB) libkernel32.a libvcruntime140.a libucrtbase.a \
              '/alternatename:??_7type_info@@6B@=start'
 
-all: $(OUT)/msvc-eh.exe $(OUT)/cx.exe
+all: $(OUT)/msvc-eh.exe $(OUT)/cx.exe $(OUT)/stl.exe
 
 $(OUT):
 	mkdir -p $@
@@ -35,6 +35,12 @@ $(OUT)/cx.obj: cx.cpp | $(OUT)
 
 $(OUT)/cx.exe: $(OUT)/cx.obj $(OUT)/vccorlib.lib
 	$(LLD_LINK) $(LDFLAGS) $^ /out:$@
+
+$(OUT)/stl.obj: stl.cpp | $(OUT)
+	$(CLANGXX) $(CXXFLAGS) -c $< -o $@
+
+$(OUT)/stl.exe: $(OUT)/stl.obj
+	$(LLD_LINK) $(LDFLAGS) $< /out:$@
 
 clean:
 	rm -rf $(OUT)

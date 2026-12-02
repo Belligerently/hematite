@@ -209,6 +209,12 @@ fn msvc_cpp_exceptions() {
 }
 
 #[test]
+fn cpp_library_runtime() {
+    let Some(exe) = build_msvc_eh() else { return };
+    run_checks_at_both_bases(&exe.with_file_name("stl.exe"));
+}
+
+#[test]
 fn cx_runtime_and_winrt_exceptions() {
     let Some(exe) = build_msvc_eh() else { return };
     run_checks_at_both_bases(&exe.with_file_name("cx.exe"));

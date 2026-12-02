@@ -343,6 +343,31 @@ unit tests cover the decoder and RetroArch covers the rest.
 small trampoline (`hematite_guest_call`) that saved the host registers when
 the thread entered guest code.
 
+### The C++ library runtime (`stl.rs`, `stlexc.rs`, `ppl.rs`, `iostream.rs`)
+
+`msvcp140` exports what the STL headers' inline code calls. Much of it is
+members of C++ classes the title's own code also touches, so objects are
+laid out exactly as Microsoft's open-source STL declares them, and virtual
+calls go through each object's own vtable (a title's `basic_stringbuf`
+overrides `basic_streambuf`'s virtuals, and our `sputn` reaches them).
+
+- **Exceptions.** `std::_Xlength_error` and the other throwers are small
+  stubs that jump to a capturing thunk, so the throw starts at the guest's
+  call site. The object is a `std::exception` layout with our vtable
+  (`~exception`, `what`), thrown with `ThrowInfo` tables that list every
+  base class by name.
+- **`exception_ptr`.** Holds a copy of the thrown object, made with the
+  copy constructor its `CatchableType` names; `rethrow_exception` throws a
+  fresh copy.
+- **Concurrency (PPL).** Each chore runs on a thread of its own. With no
+  COM apartments, there is no context to capture, and continuations run
+  where the task completes.
+- **Streams and locales.** One locale (the classic "C"), whose `ctype<char>`
+  facet sits at a fixed index; `basic_istream`/`basic_ostream` find their
+  `basic_ios` through the virtual base table, as MSVC lays out virtual
+  inheritance. Numbers are formatted and parsed as the "C" `num_put` and
+  `num_get` do.
+
 ### WinRT classes (`com.rs`, `storage.rs`, `sysinfo.rs`)
 
 Classes a title activates are host objects built with a small COM helper:

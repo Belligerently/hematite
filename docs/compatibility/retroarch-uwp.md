@@ -30,6 +30,7 @@ distributed by the libretro project. Hematite never redistributes it.
 | After XAudio2 | 355 / 463 (77%) | **Audio works.** RetroArch's XAudio2 driver starts ("using 64 ms latency") and its stream shows up in PipeWire as "Hematite: RetroArch". |
 | After Winsock | 380 / 463 (82%) | All 25 `WS2_32` imports work (Online Updater, netplay). Left in networking: `IPHLPAPI` (adapter list, LAN netplay discovery). |
 | After mouse input | 380 / 463 (82%) | The menu works with the mouse too: a scripted click on Online Updater opens it, and RetroArch draws its cursor where the pointer is. Checked on X11 (inside gamescope) as well as Wayland. |
+| After the C++ library runtime | 452 / 463 (98%) | All 81 `MSVCP140_APP` imports: the library's `std::` exceptions, `exception_ptr`, the Concurrency task scheduler, `char` streams and the "C" locale. Left: `d3d12` and `D3DCompiler_47` (2 each), `IPHLPAPI` (2), and a few WinRT and COM leftovers. |
 
 Next: cores and content (loading a core DLL from the package, then a game).
 
@@ -51,7 +52,7 @@ sound.
 
 | Area | Missing | Notes |
 |---|---:|---|
-| `MSVCP140_APP` (C++ standard library) | 81 → 72 | iostreams, `std::` helpers and the Concurrency task runtime (PPL). Done: the C threading layer (`_Mtx_*`, `_Cnd_*`) and `_To_wide`. Left: C++ class members. Microsoft's STL is open source (Apache-2.0 WITH LLVM-exception), which documents behavior. |
+| `MSVCP140_APP` (C++ standard library) | ~~81~~ 0 | Done: the C threading layer (`_Mtx_*`, `_Cnd_*`), `_To_wide`, the `std::_X*` throwers and `_Throw_C_error` (real C++ exceptions, caught by base class), `exception_ptr`, `uncaught_exception`, `_Lockit`, the Concurrency scheduler and context callbacks (PPL), `basic_streambuf`/`basic_ios`/`basic_istream`/`basic_ostream` for `char`, and the "C" locale with its `ctype<char>`. Layouts and behavior follow Microsoft's open-source STL (Apache-2.0 WITH LLVM-exception). `ios::exceptions()` doesn't throw yet. |
 | `libGLESv2` / `libEGL` (ANGLE) | ~~83~~ 0 | Shipped inside the package, but not loaded: Hematite answers for both names with the host's EGL and GL ES. |
 | `vccorlib140_app` (C++/CX runtime) | ~~34~~ 0 | Done: `Heap` allocation with control blocks, `Platform::Object`/`Delegate`, `Platform::Exception` and all `__abi_WinRTraise*`, `__abi_translateCurrentException`, activation entry points, `GetIidsFn`, `Rect` properties. `GetIBoxArrayVtable` exists but returns null. |
 | `WS2_32` (sockets) | ~~25~~ 0 | Done: on Linux sockets, by ordinal and name. |

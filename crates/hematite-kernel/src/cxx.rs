@@ -1121,6 +1121,86 @@ extern "win64" fn purecall() -> ! {
     std::process::exit(3)
 }
 
+// ------------------------------------------------------------------ copies (std::exception_ptr)
+
+/// The most-derived catchable type of a thrown C++ exception.
+unsafe fn first_catchable(params: &[u64; 15]) -> Option<(ThrowInfo, CatchableType)> {
+    if params[2] == 0 {
+        return None;
+    }
+    let ti: ThrowInfo = rd(params[2]);
+    if ti.catchable_types == 0 || rd::<i32>(params[3] + ti.catchable_types as u64) < 1 {
+        return None;
+    }
+    let first: u32 = rd(params[3] + ti.catchable_types as u64 + 4);
+    Some((ti, rd(params[3] + first as u64)))
+}
+
+/// Size in bytes of a thrown object (0 if unknown).
+pub(crate) unsafe fn thrown_size(params: &[u64; 15]) -> usize {
+    first_catchable(params).map_or(0, |(ti, ct)| {
+        if ti.attributes & TI_WINRT != 0 || ct.properties & CT_WINRT_HANDLE != 0 {
+            8
+        } else {
+            ct.size.max(0) as usize
+        }
+    })
+}
+
+/// Copy-construct the thrown object `params[1]` into `dst` (`thrown_size`
+/// bytes), the way the runtime copies one into a catch parameter.
+pub(crate) unsafe fn copy_thrown(params: &[u64; 15], dst: u64) {
+    let Some((ti, ct)) = first_catchable(params) else {
+        return;
+    };
+    let src = params[1];
+    if ti.attributes & TI_WINRT != 0 || ct.properties & CT_WINRT_HANDLE != 0 {
+        // A WinRT handle: copy the reference and add one.
+        let p: u64 = rd(src);
+        *(dst as *mut u64) = p;
+        if p != 0 {
+            let add_ref: unsafe extern "win64" fn(u64) -> u32 = std::mem::transmute(rd::<u64>(rd::<u64>(p) + 8));
+            add_ref(p);
+        }
+    } else if ct.properties & CT_SIMPLE_TYPE == 0 && ct.copy_ctor != 0 {
+        let ctor = params[3] + ct.copy_ctor as u64;
+        if ct.properties & CT_HAS_VIRTUAL_BASE != 0 {
+            let f: unsafe extern "win64" fn(u64, u64, i32) -> u64 = std::mem::transmute(ctor);
+            f(dst, src, 1);
+        } else {
+            let f: unsafe extern "win64" fn(u64, u64) -> u64 = std::mem::transmute(ctor);
+            f(dst, src);
+        }
+    } else {
+        std::ptr::copy_nonoverlapping(src as *const u8, dst as *mut u8, ct.size.max(0) as usize);
+    }
+}
+
+/// Run a thrown object's destructor (from its `ThrowInfo`) on `object`.
+pub(crate) unsafe fn destroy_thrown(params: &[u64; 15], object: u64) {
+    if params[2] == 0 {
+        return;
+    }
+    let ti: ThrowInfo = rd(params[2]);
+    if ti.destructor != 0 {
+        let dtor: unsafe extern "win64" fn(u64) = std::mem::transmute(params[3] + ti.destructor as u64);
+        dtor(object);
+    }
+}
+
+/// The parameters `_CxxThrowException(object, info)` would raise with.
+pub(crate) fn throw_params(object: u64, info: u64) -> [u64; 15] {
+    let base = hematite_loader::module_containing(info as usize).map_or(0, |m| m.base as u64);
+    let mut p = [0u64; 15];
+    p[..4].copy_from_slice(&[CXX_MAGIC_LOW, object, info, base]);
+    p
+}
+
+/// `__uncaught_exception()`.
+pub(crate) fn uncaught() -> bool {
+    uncaught_exception()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -400,6 +400,17 @@ pub(crate) fn print_backtrace(ctx: Context) {
 capturing_thunk!(hematite_RtlUnwindEx => rtl_unwind_ex);
 capturing_thunk!(hematite_CxxThrowException => crate::cxx::throw_exception);
 capturing_thunk!(hematite_CxRaise => crate::cx::raise_hresult);
+/// The `std::_X*` throw stubs jump to `hematite_StlThrow` (see `stlexc.rs`).
+#[allow(dead_code)]
+mod stl_thunks {
+    capturing_thunk!(hematite_StlThrow => crate::stlexc::throw_std);
+}
+capturing_thunk!(hematite_StlRethrow => crate::stlexc::rethrow_ptr);
+
+/// `rethrow_exception`'s `__ExceptionPtrRethrow(const exception_ptr*)`.
+pub(crate) fn stl_rethrow_export() -> usize {
+    hematite_StlRethrow as *const () as usize
+}
 
 /// Address of the `__abi_WinRTraiseCOMException(hr)` export.
 pub(crate) fn cx_raise_export() -> usize {

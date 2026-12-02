@@ -77,7 +77,7 @@ it with Direct3D 11 and reads a controller.
 
 The order below comes from real targets: RetroArch's UWP build (see
 [compatibility/retroarch-uwp.md](compatibility/retroarch-uwp.md), 149/463
-imports at first, 380 now; it draws its menu through GL ES passthrough
+imports at first, 452 now; it draws its menu through GL ES passthrough
 when it runs as a desktop device family), plus a Visual Studio "DirectX 11 App (UWP)" template build once one
 is available.
 
@@ -99,10 +99,11 @@ is available.
 
    Hardware exceptions (access violations, divide by zero) delivered from
    Linux signals into SEH come with it.
-3. **C++ standard library exports (`MSVCP140_APP`).** Our own
-   implementation of the exports titles use (81 for RetroArch): iostreams
-   basics, `std::` helpers, and the Concurrency/PPL task runtime that C++/CX
-   async code needs.
+3. **C++ standard library exports (`MSVCP140_APP`).** Done for what
+   RetroArch uses (all 81): `std::` exceptions, `exception_ptr`, `char`
+   streams and the "C" locale, and the Concurrency/PPL task runtime that
+   C++/CX async code needs. Other titles will want more of the same classes
+   (wide streams, `num_get`/`num_put` facets, `filebuf`).
 4. **Package DLLs and a virtual file system.**
    - ~~Load third-party DLLs shipped inside the package (SDL2, zlib, emulator
      cores...) through the same loader, with module handles and exports.~~
