@@ -149,6 +149,8 @@ type EGLContext = usize;
 type EGLBoolean = u32;
 
 const EGL_NONE: i32 = 0x3038;
+const EGL_ALPHA_SIZE: i32 = 0x3021;
+const EGL_NATIVE_VISUAL_ID: i32 = 0x302E;
 const EGL_EXTENSIONS: i32 = 0x3055;
 const EGL_PLATFORM_X11_KHR: u32 = 0x31D5;
 const EGL_PLATFORM_WAYLAND_KHR: u32 = 0x31D8;
@@ -171,6 +173,13 @@ macro_rules! egl {
             Some(f)
         }
     }};
+}
+
+/// Report a failed host EGL call with its error (failures are rare and
+/// always worth knowing about).
+fn egl_failed(what: &str) {
+    let code = egl!(c"eglGetError": fn() -> i32).map_or(0, |f| unsafe { f() });
+    eprintln!("hematite: {what} failed (EGL error {code:#x})");
 }
 
 /// The host display, created once on the window's connection.
@@ -275,7 +284,15 @@ extern "win64" fn eglGetPlatformDisplayEXT(_platform: u32, _native: usize, _attr
 }
 
 unsafe extern "win64" fn eglInitialize(dpy: EGLDisplay, major: *mut i32, minor: *mut i32) -> EGLBoolean {
-    egl!(c"eglInitialize": fn(EGLDisplay, *mut i32, *mut i32) -> EGLBoolean).map_or(0, |f| f(dpy, major, minor))
+    let r =
+        egl!(c"eglInitialize": fn(EGLDisplay, *mut i32, *mut i32) -> EGLBoolean).map_or(0, |f| f(dpy, major, minor));
+    if r == 0 {
+        egl_failed(&format!(
+            "eglInitialize (display {dpy:#x}, window {:?})",
+            window::native()
+        ));
+    }
+    r
 }
 
 unsafe extern "win64" fn eglTerminate(dpy: EGLDisplay) -> EGLBoolean {
@@ -315,6 +332,12 @@ unsafe extern "win64" fn eglGetConfigs(
         .map_or(0, |f| f(dpy, configs, size, num))
 }
 
+/// `eglChooseConfig`. On X11 a window surface only works with a config
+/// whose native visual is the window's, and our window has the screen's
+/// usual 24-bit visual. So configs on that visual come first, found with
+/// the alpha requirement dropped (a window's alpha isn't displayed, and
+/// alpha visuals would make the window translucent); the title's own
+/// matches follow. Wayland has no such restriction.
 unsafe extern "win64" fn eglChooseConfig(
     dpy: EGLDisplay,
     attribs: *const i32,
@@ -322,8 +345,64 @@ unsafe extern "win64" fn eglChooseConfig(
     size: i32,
     num: *mut i32,
 ) -> EGLBoolean {
-    egl!(c"eglChooseConfig": fn(EGLDisplay, *const i32, *mut EGLConfig, i32, *mut i32) -> EGLBoolean)
-        .map_or(0, |f| f(dpy, attribs, configs, size, num))
+    let Some(choose) =
+        egl!(c"eglChooseConfig": fn(EGLDisplay, *const i32, *mut EGLConfig, i32, *mut i32) -> EGLBoolean)
+    else {
+        return 0;
+    };
+    let visual = match window::native() {
+        Some(window::Native::Xlib { visual, .. }) if visual != 0 => visual,
+        _ => return choose(dpy, attribs, configs, size, num),
+    };
+    let query = |list: *const i32| -> Option<Vec<EGLConfig>> {
+        let mut all = vec![0usize; 512];
+        let mut n = 0;
+        if choose(dpy, list, all.as_mut_ptr(), all.len() as i32, &mut n) == 0 {
+            return None;
+        }
+        all.truncate(n.max(0) as usize);
+        Some(all)
+    };
+    let Some(requested) = query(attribs) else { return 0 };
+    // The same request without the alpha size.
+    let mut relaxed = Vec::new();
+    if !attribs.is_null() {
+        let mut p = attribs;
+        while *p != EGL_NONE {
+            let (k, v) = (*p, *p.add(1));
+            relaxed.extend_from_slice(&[k, if k == EGL_ALPHA_SIZE { 0 } else { v }]);
+            p = p.add(2);
+        }
+    }
+    relaxed.push(EGL_NONE);
+    let on_visual = |c: &EGLConfig| {
+        let mut v = 0;
+        eglGetConfigAttrib(dpy, *c, EGL_NATIVE_VISUAL_ID, &mut v);
+        v as u64 == visual
+    };
+    let mut ordered: Vec<EGLConfig> = query(relaxed.as_ptr())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(on_visual)
+        .collect();
+    if ordered.is_empty() {
+        crate::com::note_once(format!("no EGL config matches the X11 window's visual {visual:#x}"));
+    }
+    for c in requested {
+        if !ordered.contains(&c) {
+            ordered.push(c);
+        }
+    }
+    if !configs.is_null() {
+        let k = ordered.len().min(size.max(0) as usize);
+        std::ptr::copy_nonoverlapping(ordered.as_ptr(), configs, k);
+        if !num.is_null() {
+            *num = k as i32;
+        }
+    } else if !num.is_null() {
+        *num = ordered.len() as i32;
+    }
+    1
 }
 
 unsafe extern "win64" fn eglGetConfigAttrib(
@@ -377,6 +456,27 @@ unsafe extern "win64" fn eglCreateWindowSurface(
     };
     let attribs = filter_attribs(attribs, &[EGL_RENDER_BUFFER, EGL_GL_COLORSPACE]);
     let surface = create(dpy, config, native, attribs.as_ptr());
+    if surface == 0 {
+        egl_failed(&format!("eglCreateWindowSurface (native window {native:#x})"));
+        let attr = |a: i32| {
+            let mut v = -1;
+            eglGetConfigAttrib(dpy, config, a, &mut v);
+            v
+        };
+        // RGBA sizes, depth, stencil, surface type, native visual, config id
+        eprintln!(
+            "hematite:   config rgba {}{}{}{} depth {} stencil {} surface {:#x} visual {:#x} id {}",
+            attr(0x3024),
+            attr(0x3023),
+            attr(0x3022),
+            attr(0x3021),
+            attr(0x3025),
+            attr(0x3026),
+            attr(0x3033),
+            attr(0x302E),
+            attr(0x3028)
+        );
+    }
     if surface != 0 {
         SURFACES.lock().unwrap_or_else(|e| e.into_inner()).push(WindowSurface {
             surface,
@@ -450,8 +550,12 @@ unsafe extern "win64" fn eglCreateContext(
             EGL_CONTEXT_FLAGS_KHR,
         ],
     );
-    egl!(c"eglCreateContext": fn(EGLDisplay, EGLConfig, EGLContext, *const i32) -> EGLContext)
-        .map_or(0, |f| f(dpy, config, share, attribs.as_ptr()))
+    let ctx = egl!(c"eglCreateContext": fn(EGLDisplay, EGLConfig, EGLContext, *const i32) -> EGLContext)
+        .map_or(0, |f| f(dpy, config, share, attribs.as_ptr()));
+    if ctx == 0 {
+        egl_failed("eglCreateContext");
+    }
+    ctx
 }
 
 unsafe extern "win64" fn eglDestroyContext(dpy: EGLDisplay, ctx: EGLContext) -> EGLBoolean {
@@ -464,8 +568,12 @@ unsafe extern "win64" fn eglMakeCurrent(
     read: EGLSurface,
     ctx: EGLContext,
 ) -> EGLBoolean {
-    egl!(c"eglMakeCurrent": fn(EGLDisplay, EGLSurface, EGLSurface, EGLContext) -> EGLBoolean)
-        .map_or(0, |f| f(dpy, draw, read, ctx))
+    let r = egl!(c"eglMakeCurrent": fn(EGLDisplay, EGLSurface, EGLSurface, EGLContext) -> EGLBoolean)
+        .map_or(0, |f| f(dpy, draw, read, ctx));
+    if r == 0 {
+        egl_failed("eglMakeCurrent");
+    }
+    r
 }
 
 unsafe extern "win64" fn eglGetCurrentContext() -> EGLContext {

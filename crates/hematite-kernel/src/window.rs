@@ -245,8 +245,41 @@ pub(crate) fn physical_size() -> (u32, u32) {
 /// Native handles for rendering into the window.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Native {
-    Wayland { display: usize, surface: usize },
-    Xlib { display: usize, window: u64 },
+    Wayland {
+        display: usize,
+        surface: usize,
+    },
+    /// `visual`: the window's X visual ID (what an EGL config must match).
+    Xlib {
+        display: usize,
+        window: u64,
+        visual: u64,
+    },
+}
+
+/// The X screen's default visual (what a window created with
+/// `CopyFromParent` uses), through libX11 loaded at run time.
+fn default_x_visual(display: usize) -> u64 {
+    extern "C" {
+        fn dlopen(name: *const std::ffi::c_char, flags: i32) -> *mut std::ffi::c_void;
+        fn dlsym(handle: *mut std::ffi::c_void, name: *const std::ffi::c_char) -> *mut std::ffi::c_void;
+    }
+    unsafe {
+        let lib = dlopen(c"libX11.so.6".as_ptr(), 2);
+        if lib.is_null() || display == 0 {
+            return 0;
+        }
+        let screen = dlsym(lib, c"XDefaultScreen".as_ptr());
+        let visual = dlsym(lib, c"XDefaultVisual".as_ptr());
+        let id = dlsym(lib, c"XVisualIDFromVisual".as_ptr());
+        if screen.is_null() || visual.is_null() || id.is_null() {
+            return 0;
+        }
+        let screen: unsafe extern "C" fn(usize) -> i32 = std::mem::transmute(screen);
+        let visual: unsafe extern "C" fn(usize, i32) -> usize = std::mem::transmute(visual);
+        let id: unsafe extern "C" fn(usize) -> u64 = std::mem::transmute(id);
+        id(visual(display, screen(display)))
+    }
 }
 
 pub(crate) fn native() -> Option<Native> {
@@ -261,10 +294,19 @@ pub(crate) fn native() -> Option<Native> {
                 display: d.display.as_ptr() as usize,
                 surface: h.surface.as_ptr() as usize,
             }),
-            (RawDisplayHandle::Xlib(d), RawWindowHandle::Xlib(h)) => Some(Native::Xlib {
-                display: d.display.map_or(0, |p| p.as_ptr() as usize),
-                window: h.window,
-            }),
+            (RawDisplayHandle::Xlib(d), RawWindowHandle::Xlib(h)) => {
+                let display = d.display.map_or(0, |p| p.as_ptr() as usize);
+                let visual = if h.visual_id != 0 {
+                    h.visual_id
+                } else {
+                    default_x_visual(display)
+                };
+                Some(Native::Xlib {
+                    display,
+                    window: h.window,
+                    visual,
+                })
+            }
             _ => None,
         }
     })
