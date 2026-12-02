@@ -24,6 +24,7 @@ pub(crate) const SAMPLER_BASE: u32 = 112;
 pub(crate) fn stage_base(stage: Stage) -> u32 {
     match stage {
         Stage::Pixel => 128,
+        Stage::Geometry => 256,
         _ => 0,
     }
 }
@@ -393,10 +394,14 @@ struct Tx<'a> {
     open: bool,
     bindings: Vec<Binding>,
     base: u32,
+    /// Geometry shaders: per input register, the input array variable,
+    /// its element kind; and the vertices per input primitive.
+    gs_inputs: HashMap<u32, (u32, Kind)>,
+    gs_vertices: u32,
 }
 
 pub(crate) fn translate(sh: &Shader) -> Result<Compiled, String> {
-    if !matches!(sh.stage, Stage::Vertex | Stage::Pixel) {
+    if !matches!(sh.stage, Stage::Vertex | Stage::Pixel | Stage::Geometry) {
         return Err(format!("{:?} shaders aren't supported yet", sh.stage));
     }
     let mut m = Module {
@@ -427,6 +432,8 @@ pub(crate) fn translate(sh: &Shader) -> Result<Compiled, String> {
         open: false,
         bindings: Vec::new(),
         base: stage_base(sh.stage),
+        gs_inputs: HashMap::new(),
+        gs_vertices: 1,
     };
     tx.run()
 }
@@ -461,7 +468,9 @@ impl Tx<'_> {
             return Err("unbalanced control flow".into());
         }
         if self.open {
-            self.write_outputs()?;
+            if self.sh.stage != Stage::Geometry {
+                self.write_outputs()?;
+            }
             self.m.stmt(o::RETURN, &[]);
         }
         self.m.stmt(o::FUNCTION_END, &[]);
@@ -475,10 +484,50 @@ impl Tx<'_> {
         import.extend(str_words("GLSL.std.450"));
         emit(&mut words, o::EXT_INST_IMPORT, &import);
         emit(&mut words, o::MEMORY_MODEL, &[0, 1]); // Logical, GLSL450
-        let mut ep = vec![if pixel { 4 } else { 0 }, main];
+        let geometry = self.sh.stage == Stage::Geometry;
+        let model = if pixel {
+            4
+        } else if geometry {
+            3
+        } else {
+            0
+        };
+        let mut ep = vec![model, main];
         ep.extend(str_words("main"));
         ep.extend_from_slice(&self.m.interface);
         emit(&mut words, o::ENTRY_POINT, &ep);
+        if geometry {
+            let mut input = 19; // InputPoints
+            let mut output = 27; // OutputPoints
+            let mut max = 1;
+            for i in &self.sh.insts {
+                match i.op {
+                    93 => {
+                        input = match (i.token >> 11) & 0x3f {
+                            2 => 20, // InputLines
+                            3 => 22, // Triangles
+                            6 => 21, // InputLinesAdjacency
+                            7 => 23, // InputTrianglesAdjacency
+                            _ => 19,
+                        }
+                    }
+                    92 => {
+                        output = match (i.token >> 11) & 0x7f {
+                            3 => 28, // OutputLineStrip
+                            5 => 29, // OutputTriangleStrip
+                            _ => 27,
+                        }
+                    }
+                    94 => max = i.extra.first().copied().unwrap_or(1).max(1),
+                    _ => {}
+                }
+            }
+            for mode in [vec![input], vec![output], vec![26, max], vec![0, 1]] {
+                let mut w = vec![main];
+                w.extend(mode);
+                emit(&mut words, o::EXECUTION_MODE, &w);
+            }
+        }
         if pixel {
             emit(&mut words, o::EXECUTION_MODE, &[main, 7]); // OriginUpperLeft
             if self.depth.is_some() {
@@ -670,8 +719,59 @@ impl Tx<'_> {
         2 // linear
     }
 
+    /// Geometry shaders read inputs per vertex (`v[vertex][register]`):
+    /// arrays sized for the input primitive.
+    fn geometry_inputs(&mut self) -> Result<(), String> {
+        self.m.cap(2); // Geometry
+        for i in &self.sh.insts {
+            if i.op == 93 {
+                self.gs_vertices = match (i.token >> 11) & 0x3f {
+                    2 => 2,
+                    3 => 3,
+                    6 => 4,
+                    7 => 6,
+                    _ => 1,
+                };
+            }
+        }
+        let n = self.m.cu(self.gs_vertices);
+        let mut seen = Vec::new();
+        for e in self.sh.inputs.clone() {
+            if seen.contains(&e.reg) {
+                continue;
+            }
+            seen.push(e.reg);
+            let k = kind_of_comp(e.comp);
+            let v4 = self.m.vec4(k);
+            if e.sv == 1 {
+                // gl_in[].gl_Position: an array of blocks.
+                let st = self.m.global(o::TYPE_STRUCT, &[v4]);
+                emit(&mut self.m.annotations, o::MEMBER_DECORATE, &[st, 0, 11, 0]);
+                self.m.decorate(st, &[2]);
+                let arr = self.m.global(o::TYPE_ARRAY, &[st, n]);
+                let p = self.m.ptr(sc::INPUT, arr);
+                let var = self.m.var(p, sc::INPUT);
+                self.gs_inputs.insert(e.reg, (var, Kind::F));
+                self.m.cache.insert(vec![u32::MAX - 2, e.reg], 1); // marks a block
+                continue;
+            } else if e.sv != 0 {
+                return Err(format!("geometry input system value {} isn't supported", e.sv));
+            }
+            let arr = self.m.global(o::TYPE_ARRAY, &[v4, n]);
+            let p = self.m.ptr(sc::INPUT, arr);
+            let var = self.m.var(p, sc::INPUT);
+            self.m.decorate(var, &[30, e.reg]);
+            self.gs_inputs.insert(e.reg, (var, k));
+        }
+        Ok(())
+    }
+
     fn copy_inputs(&mut self) -> Result<(), String> {
         let pixel = self.sh.stage == Stage::Pixel;
+        if self.sh.stage == Stage::Geometry {
+            self.geometry_inputs()?;
+            return self.declare_outputs();
+        }
         let mut seen = Vec::new();
         for e in self.sh.inputs.clone() {
             if seen.contains(&e.reg) {
@@ -755,7 +855,11 @@ impl Tx<'_> {
             };
             self.m.stmt(o::STORE, &[dst, value]);
         }
-        // Output variables.
+        self.declare_outputs()
+    }
+
+    fn declare_outputs(&mut self) -> Result<(), String> {
+        let pixel = self.sh.stage == Stage::Pixel;
         let mut seen = Vec::new();
         for e in self.sh.outputs.clone() {
             if seen.contains(&e.reg) {
@@ -847,6 +951,25 @@ impl Tx<'_> {
     fn fetch(&mut self, opnd: &Operand) -> Result<u32, String> {
         let v4f = self.m.vec4(Kind::F);
         Ok(match opnd.ty {
+            ty::INPUT if self.sh.stage == Stage::Geometry && opnd.index.len() == 2 => {
+                let reg = opnd.imm_index(1);
+                let (var, k) = *self.gs_inputs.get(&reg).ok_or("undeclared geometry input")?;
+                let vertex = self.index(&opnd.index[0])?;
+                let t = self.m.vec4(k);
+                let p = self.m.ptr(sc::INPUT, t);
+                let ptr = if self.m.cache.contains_key(&vec![u32::MAX - 2, reg]) {
+                    let zero = self.m.cu(0);
+                    self.m.op(o::ACCESS_CHAIN, p, &[var, vertex, zero])
+                } else {
+                    self.m.op(o::ACCESS_CHAIN, p, &[var, vertex])
+                };
+                let v = self.m.op(o::LOAD, t, &[ptr]);
+                if k == Kind::F {
+                    v
+                } else {
+                    self.m.op(o::BITCAST, v4f, &[v])
+                }
+            }
             ty::TEMP | ty::INPUT | ty::OUTPUT => {
                 let var = self.reg(opnd.ty, opnd.imm_index(0));
                 self.m.op(o::LOAD, v4f, &[var])
@@ -1463,6 +1586,20 @@ impl Tx<'_> {
                     Ok(())
                 })?;
             }
+            19 | 9 | 20 => {
+                // emit, cut, emit_then_cut
+                if i.op != 9 {
+                    self.write_outputs()?;
+                    self.m.stmt(218, &[]); // OpEmitVertex
+                }
+                if i.op != 19 {
+                    self.m.stmt(219, &[]); // OpEndPrimitive
+                }
+            }
+            op::RET if self.sh.stage == Stage::Geometry => {
+                self.m.stmt(o::RETURN, &[]);
+                self.open = false;
+            }
             op::RET => {
                 self.write_outputs()?;
                 self.m.stmt(o::RETURN, &[]);
@@ -1872,6 +2009,17 @@ mod translate_tests {
     fn textured_quad_shaders() {
         check("tex_vs", include_bytes!("testdata/tex_vs.dxbc"), Stage::Vertex);
         check("tex_ps", include_bytes!("testdata/tex_ps.dxbc"), Stage::Pixel);
+    }
+
+    #[test]
+    fn geometry_shader_sprites() {
+        check("sprite_vs", include_bytes!("testdata/sprite_vs.dxbc"), Stage::Vertex);
+        let gs = check("sprite_gs", include_bytes!("testdata/sprite_gs.dxbc"), Stage::Geometry);
+        assert!(gs.bindings.is_empty());
+        check("sprite_ps", include_bytes!("testdata/sprite_ps.dxbc"), Stage::Pixel);
+        if let Ok(bytes) = std::fs::read(std::env::var("HEMATITE_EXTRA_GS").unwrap_or_default()) {
+            check("extra_gs", &bytes, Stage::Geometry);
+        }
     }
 
     #[test]

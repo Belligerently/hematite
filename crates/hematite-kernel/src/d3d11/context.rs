@@ -161,11 +161,11 @@ pub(crate) struct State {
     vbs: [(u64, u32, u32); 32],
     ib: (u64, u32, u32),
     topology: u32,
-    /// Vertex and pixel shaders.
-    shaders: [u64; 2],
-    cbs: [[u64; 14]; 2],
-    srvs: [Vec<u64>; 2],
-    samplers: [[u64; 16]; 2],
+    /// Vertex, pixel and geometry shaders.
+    shaders: [u64; 3],
+    cbs: [[u64; 14]; 3],
+    srvs: [Vec<u64>; 3],
+    samplers: [[u64; 16]; 3],
     rtvs: [u64; 8],
     dsv: u64,
     viewports: Vec<[f32; 6]>,
@@ -184,10 +184,10 @@ impl Default for State {
             vbs: [(0, 0, 0); 32],
             ib: (0, 0, 0),
             topology: 0,
-            shaders: [0; 2],
-            cbs: [[0; 14]; 2],
-            srvs: [vec![0; SRV_SLOTS], vec![0; SRV_SLOTS]],
-            samplers: [[0; 16]; 2],
+            shaders: [0; 3],
+            cbs: [[0; 14]; 3],
+            srvs: [vec![0; SRV_SLOTS], vec![0; SRV_SLOTS], vec![0; SRV_SLOTS]],
+            samplers: [[0; 16]; 3],
             rtvs: [0; 8],
             dsv: 0,
             viewports: Vec::new(),
@@ -269,24 +269,28 @@ class!(context_class, {
         ("PSGetShaderResources", p!(ps_get_srvs)),
         ("VSGetSamplers", p!(vs_get_samplers)),
         ("PSGetSamplers", p!(ps_get_samplers)),
-        ("GSSetShader", p!(other_set_shader)),
+        ("GSSetShader", p!(gs_set_shader)),
+        ("GSGetShader", p!(gs_get_shader)),
+        ("GSSetConstantBuffers", p!(gs_set_cbs)),
+        ("GSSetConstantBuffers1", p!(gs_set_cbs1)),
+        ("GSSetShaderResources", p!(gs_set_srvs)),
+        ("GSSetSamplers", p!(gs_set_samplers)),
+        ("GSGetConstantBuffers", p!(gs_get_cbs)),
+        ("GSGetShaderResources", p!(gs_get_srvs)),
+        ("GSGetSamplers", p!(gs_get_samplers)),
         ("HSSetShader", p!(other_set_shader)),
         ("DSSetShader", p!(other_set_shader)),
         ("CSSetShader", p!(other_set_shader)),
-        ("GSSetConstantBuffers", p!(ignore_bind)),
         ("HSSetConstantBuffers", p!(ignore_bind)),
         ("DSSetConstantBuffers", p!(ignore_bind)),
         ("CSSetConstantBuffers", p!(ignore_bind)),
-        ("GSSetShaderResources", p!(ignore_bind)),
         ("HSSetShaderResources", p!(ignore_bind)),
         ("DSSetShaderResources", p!(ignore_bind)),
         ("CSSetShaderResources", p!(ignore_bind)),
-        ("GSSetSamplers", p!(ignore_bind)),
         ("HSSetSamplers", p!(ignore_bind)),
         ("DSSetSamplers", p!(ignore_bind)),
         ("CSSetSamplers", p!(ignore_bind)),
         ("CSSetUnorderedAccessViews", p!(ignore_uavs)),
-        ("GSGetShader", p!(null_get_shader)),
         ("HSGetShader", p!(null_get_shader)),
         ("DSGetShader", p!(null_get_shader)),
         ("CSGetShader", p!(null_get_shader)),
@@ -480,6 +484,28 @@ stage_binders!(
     ps_get_srvs,
     ps_get_samplers
 );
+
+stage_binders!(
+    2,
+    gs_set_cbs,
+    gs_set_cbs1,
+    gs_set_srvs,
+    gs_set_samplers,
+    gs_get_cbs,
+    gs_get_srvs,
+    gs_get_samplers
+);
+
+unsafe extern "win64" fn gs_set_shader(this: u64, shader: u64, _inst: u64, _n: u32) {
+    rebind(&mut state(this).shaders[2], shader);
+}
+
+unsafe extern "win64" fn gs_get_shader(this: u64, out: *mut u64, _inst: *mut u64, n: *mut u32) {
+    get_one(state(this).shaders[2], out);
+    if !n.is_null() {
+        *n = 0;
+    }
+}
 
 unsafe extern "win64" fn vs_set_shader(this: u64, shader: u64, _inst: u64, _n: u32) {
     rebind(&mut state(this).shaders[0], shader);
@@ -731,6 +757,7 @@ unsafe extern "win64" fn flush(_this: u64) {
 struct PipelineKey {
     vs: u64,
     ps: u64,
+    gs: u64,
     layout: u64,
     topology_class: u32,
     colors: Vec<vk::Format>,
@@ -749,7 +776,7 @@ struct Layout {
 #[derive(Default)]
 pub(crate) struct Caches {
     pipelines: Mutex<HashMap<PipelineKey, vk::Pipeline>>,
-    layouts: Mutex<HashMap<(u64, u64), Arc<Layout>>>,
+    layouts: Mutex<HashMap<(u64, u64, u64), Arc<Layout>>>,
 }
 
 /// Placeholders for unbound slots (Vulkan needs valid descriptors).
@@ -879,18 +906,18 @@ pub(crate) unsafe fn make_sampler(g: &Gpu, d: &[u32; 13]) -> Result<vk::Sampler,
 }
 
 fn stage_flags(stage: usize) -> vk::ShaderStageFlags {
-    if stage == 0 {
-        vk::ShaderStageFlags::VERTEX
-    } else {
-        vk::ShaderStageFlags::FRAGMENT
+    match stage {
+        0 => vk::ShaderStageFlags::VERTEX,
+        1 => vk::ShaderStageFlags::FRAGMENT,
+        _ => vk::ShaderStageFlags::GEOMETRY,
     }
 }
 
 unsafe fn pipeline_layout(
     g: &Gpu,
     dev: &Device,
-    ids: (u64, u64),
-    shaders: [&Compiled; 2],
+    ids: (u64, u64, u64),
+    shaders: &[&Compiled],
 ) -> Result<Arc<Layout>, String> {
     let mut cache = dev.cache.layouts.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(l) = cache.get(&ids) {
@@ -993,20 +1020,20 @@ unsafe fn build_pipeline(
     g: &Gpu,
     key: &PipelineKey,
     layout: &Layout,
-    shaders: [&ShaderData; 2],
+    shaders: &[&ShaderData],
     elements: &[InputElement],
 ) -> Result<vk::Pipeline, String> {
     let vs = shaders[0].compiled.as_ref().map_err(|e| e.clone())?;
-    let stages = [
-        vk::PipelineShaderStageCreateInfo::default()
-            .stage(vk::ShaderStageFlags::VERTEX)
-            .module(shaders[0].module)
-            .name(c"main"),
-        vk::PipelineShaderStageCreateInfo::default()
-            .stage(vk::ShaderStageFlags::FRAGMENT)
-            .module(shaders[1].module)
-            .name(c"main"),
-    ];
+    let stages: Vec<_> = shaders
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            vk::PipelineShaderStageCreateInfo::default()
+                .stage(stage_flags(i))
+                .module(s.module)
+                .name(c"main")
+        })
+        .collect();
     // Vertex inputs: match the shader's input semantics to layout elements.
     let mut attributes = Vec::new();
     let mut bindings: Vec<vk::VertexInputBindingDescription> = Vec::new();
@@ -1239,11 +1266,26 @@ unsafe fn draw_common(this: u64, call: DrawCall) {
     let Some((pass, formats, depth_format)) = current_pass(&st) else {
         return; // nothing to draw into
     };
+    let gs = shader_data(st.shaders[2]);
+    let gsc = match gs {
+        Some(s) => match (&s.compiled, s.module == vk::ShaderModule::null()) {
+            (Ok(c), false) => Some(c),
+            _ => return,
+        },
+        None => None,
+    };
     let ids = (
         unk::data::<Child<ShaderData>>(st.shaders[0]).id,
         unk::data::<Child<ShaderData>>(st.shaders[1]).id,
+        if gs.is_some() {
+            unk::data::<Child<ShaderData>>(st.shaders[2]).id
+        } else {
+            0
+        },
     );
-    let layout = match pipeline_layout(g, dev, ids, [vsc, psc]) {
+    let mut compiled = vec![vsc, psc];
+    compiled.extend(gsc);
+    let layout = match pipeline_layout(g, dev, ids, &compiled) {
         Ok(l) => l,
         Err(e) => {
             crate::com::note_once(format!("D3D11: {e}"));
@@ -1274,6 +1316,7 @@ unsafe fn draw_common(this: u64, call: DrawCall) {
     let key = PipelineKey {
         vs: ids.0,
         ps: ids.1,
+        gs: ids.2,
         layout: layout_id,
         topology_class: class,
         colors: formats,
@@ -1285,7 +1328,13 @@ unsafe fn draw_common(this: u64, call: DrawCall) {
         let mut cache = dev.cache.pipelines.lock().unwrap_or_else(|e| e.into_inner());
         match cache.get(&key) {
             Some(&p) => p,
-            None => match build_pipeline(g, &key, &layout, [vs, ps], elements) {
+            None => match build_pipeline(
+                g,
+                &key,
+                &layout,
+                &[vs, ps].into_iter().chain(gs).collect::<Vec<_>>(),
+                elements,
+            ) {
                 Ok(p) => {
                     cache.insert(key.clone(), p);
                     p
@@ -2030,7 +2079,10 @@ struct Mapped {
     depth_pitch: u32,
 }
 
+/// `D3D11_MAP` is an enumeration: 1 read, 2 write, 3 read/write, 4 write
+/// discard, 5 write without overwriting.
 const MAP_READ: u32 = 1;
+const MAP_READ_WRITE: u32 = 3;
 const MAP_WRITE_DISCARD: u32 = 4;
 
 unsafe extern "win64" fn map(_this: u64, resource: u64, sub: u32, kind: u32, _flags: u32, out: *mut Mapped) -> HRESULT {
@@ -2041,18 +2093,31 @@ unsafe extern "win64" fn map(_this: u64, resource: u64, sub: u32, kind: u32, _fl
         }
         let mut cur = b.current.lock().unwrap_or_else(|e| e.into_inner());
         if kind == MAP_WRITE_DISCARD {
-            // Rename: draws already recorded keep the old buffer.
-            let usage = vk::BufferUsageFlags::VERTEX_BUFFER
-                | vk::BufferUsageFlags::INDEX_BUFFER
-                | vk::BufferUsageFlags::UNIFORM_BUFFER;
-            match g.create_buffer(cur.size, usage, true) {
-                Ok(nb) => *cur = Arc::new(nb),
-                Err(e) => {
-                    eprintln!("hematite: Map: {e}");
-                    return E_OUTOFMEMORY;
+            // Rename: draws already recorded keep the old buffer. A version
+            // replaced before the last completed submission is free again.
+            let epoch = g.epoch();
+            let mut spare = b.spare.lock().unwrap_or_else(|e| e.into_inner());
+            let reuse = spare.iter().position(|(at, _)| *at < epoch);
+            let next = match reuse {
+                Some(i) => spare.swap_remove(i).1,
+                None => {
+                    let usage = vk::BufferUsageFlags::VERTEX_BUFFER
+                        | vk::BufferUsageFlags::INDEX_BUFFER
+                        | vk::BufferUsageFlags::UNIFORM_BUFFER;
+                    match g.create_buffer(cur.size, usage, true) {
+                        Ok(nb) => Arc::new(nb),
+                        Err(e) => {
+                            eprintln!("hematite: Map: {e}");
+                            return E_OUTOFMEMORY;
+                        }
+                    }
                 }
+            };
+            let old = std::mem::replace(&mut *cur, next);
+            if spare.len() < 16 {
+                spare.push((epoch, old));
             }
-        } else if kind & MAP_READ != 0 || b.desc.usage == USAGE_STAGING {
+        } else if kind == MAP_READ || kind == MAP_READ_WRITE || b.desc.usage == USAGE_STAGING {
             drop(cur);
             let _ = g.flush();
             cur = b.current.lock().unwrap_or_else(|e| e.into_inner());

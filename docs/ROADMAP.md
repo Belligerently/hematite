@@ -124,10 +124,11 @@ is available.
    - **GL ES passthrough** (done): titles that ship ANGLE (`libEGL`/
      `libGLESv2`, GL ES on top of D3D11) get the host's EGL and GL ES
      instead. RetroArch draws its menu this way.
-   - **Direct3D 11 → Vulkan:** working for vertex and pixel shaders
-     (opt-in, `HEMATITE_D3D11=1`): swap chains in the window, buffers,
-     textures, states, DXBC → SPIR-V, draws. Next: geometry shaders (RetroArch
-     draws its menu sprites with one), then compute and tessellation.
+   - **Direct3D 11 → Vulkan:** working: swap chains in the window,
+     buffers, textures, states, vertex/pixel/geometry shaders translated
+     from DXBC to SPIR-V. RetroArch runs on its own Direct3D 11 renderer.
+     Next: compute and tessellation shaders, UAVs, queries, deferred
+     contexts, and batching for speed.
      DXVK's design (zlib-licensed) is the reference.
 7. **Input and audio.** Done: keyboard, mouse and touch through
    `CoreWindow`, XInput on Linux gamepads (evdev), XAudio2 mixed to

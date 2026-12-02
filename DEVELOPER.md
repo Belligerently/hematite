@@ -84,7 +84,7 @@ them through Hematite:
 | `net/system.exe` | `GetAdaptersAddresses` (loopback found, IPv6 filter) and `GetBestInterfaceEx`; SIDs, `GetSecurityInfo`/`SetEntriesInAclW`/`SetSecurityInfo` as RetroArch uses them; the free-threaded marshaler |
 | `net/net.exe` | Winsock over loopback: TCP and UDP, non-blocking I/O, `WSAPoll`/`select`, options, name resolution, errors, IPv6 |
 | `audio/audio.exe` | XAudio2: engine and voices, buffer callbacks, resampling 44.1 to 48 kHz, voice state (run silently with `HEMATITE_AUDIO=off`) |
-| `d3d11/d3d11.exe` | Direct3D 11 on Vulkan (needs `HEMATITE_D3D11=1` and a Vulkan 1.3 GPU, otherwise it skips): clears and readback, copies, then real draws through a composition swap chain with shaders compiled from HLSL: a triangle, a dynamic indexed quad, a textured quad with a sampler and constant buffer; pixels checked |
+| `d3d11/d3d11.exe` | Direct3D 11 on Vulkan (needs a Vulkan 1.3 GPU, otherwise it skips): clears and readback, copies, then real draws through a composition swap chain with shaders compiled from HLSL: a triangle, a dynamic indexed quad, a textured quad with a sampler and constant buffer, geometry-shader sprites; pixels checked |
 | `d3d11/window.exe` | A demo for looking at: a textured quad moving in a window for 3 s, presented with vsync |
 | `dll/main.exe` | Guest DLLs: imported functions and data, ordinals, forwarders, `DllMain`, thread attach, `LoadLibrary`/`GetProcAddress`, C++ exceptions thrown from a DLL |
 
@@ -196,7 +196,8 @@ a plausible success value and leave a comment explaining why.
 | `HEMATITE_TRACE_SEH=1` | Trace exception dispatch and unwinding frame by frame |
 | `HEMATITE_TRACE_WINRT=1` | Log WinRT activations, `QueryInterface` calls, `RunAsync` and async completions |
 | `HEMATITE_DEVICE_FAMILY=Windows.Desktop` | Tell the title it runs on a Windows PC (default: Xbox); `run --desktop` and the title settings set it |
-| `HEMATITE_D3D11=1` | Turn on Direct3D 11 on Vulkan (experimental; needs a Vulkan 1.3 GPU) |
+| `HEMATITE_D3D11=0` | Turn off Direct3D 11 (titles then see a PC without Direct3D) |
+| `HEMATITE_D3D11_STATS=1` | Print Vulkan submissions, render passes and other operations per frame every 120 frames |
 | `HEMATITE_DUMP_SHADERS=1` | Write each D3D11 shader's DXBC and translated SPIR-V to `hematite-shader-N.{dxbc,spv}` |
 | `HEMATITE_DLL_PATH=dir:dir` | More folders to search for guest DLLs (after the title's folder; mingw-w64's runtime folder is searched last) |
 | `HEMATITE_AUDIO=off` | Mix audio silently (no audio server needed); `run --mute` sets it |

@@ -272,6 +272,69 @@ static void textured(ID3D11Device *dev, ID3D11DeviceContext *ctx) {
     ID3D11Texture2D_Release(rt);
 }
 
+/* Sprites the way 2D renderers draw them: one point each (position and
+ * size), expanded into a quad by a geometry shader. */
+static void sprites(ID3D11Device *dev, ID3D11DeviceContext *ctx) {
+    ID3D11Texture2D *rt = texture(dev, 64, 64, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, NULL);
+    ID3D11RenderTargetView *rtv = NULL;
+    ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)rt, NULL, &rtv);
+    ID3D11VertexShader *vs = NULL;
+    ID3D11GeometryShader *gs = NULL;
+    ID3D11PixelShader *ps = NULL;
+    CHECK(SUCCEEDED(ID3D11Device_CreateVertexShader(dev, sprite_vs, sizeof sprite_vs, NULL, &vs)));
+    CHECK(SUCCEEDED(ID3D11Device_CreateGeometryShader(dev, sprite_gs, sizeof sprite_gs, NULL, &gs)) && gs);
+    CHECK(SUCCEEDED(ID3D11Device_CreatePixelShader(dev, sprite_ps, sizeof sprite_ps, NULL, &ps)));
+    if (!gs) return;
+    D3D11_INPUT_ELEMENT_DESC el[2] = {
+        {"POSITION", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"COLOR", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, 16, D3D11_INPUT_PER_VERTEX_DATA, 0},
+    };
+    ID3D11InputLayout *layout = NULL;
+    CHECK(SUCCEEDED(ID3D11Device_CreateInputLayout(dev, el, 2, sprite_vs, sizeof sprite_vs, &layout)));
+    struct { float rect[4]; UINT32 color; } pts[2] = {
+        {{-1, -1, 1, 1}, 0xff00ffffu}, /* bottom-left quarter, yellow */
+        {{0, 0, 1, 1}, 0xffff00ffu},   /* top-right quarter, magenta */
+    };
+    D3D11_BUFFER_DESC bd = {sizeof pts, D3D11_USAGE_IMMUTABLE, D3D11_BIND_VERTEX_BUFFER, 0, 0, 0};
+    D3D11_SUBRESOURCE_DATA init = {pts, 0, 0};
+    ID3D11Buffer *vb = NULL;
+    CHECK(SUCCEEDED(ID3D11Device_CreateBuffer(dev, &bd, &init, &vb)));
+    D3D11_RASTERIZER_DESC rd = {D3D11_FILL_SOLID, D3D11_CULL_NONE, FALSE, 0, 0, 0, TRUE, FALSE, FALSE, FALSE};
+    ID3D11RasterizerState *rs = NULL;
+    ID3D11Device_CreateRasterizerState(dev, &rd, &rs);
+
+    const float black[4] = {0, 0, 0, 1};
+    ID3D11DeviceContext_ClearRenderTargetView(ctx, rtv, black);
+    ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv, NULL);
+    D3D11_VIEWPORT vp = {0, 0, 64, 64, 0, 1};
+    ID3D11DeviceContext_RSSetViewports(ctx, 1, &vp);
+    ID3D11DeviceContext_RSSetState(ctx, rs);
+    ID3D11DeviceContext_IASetInputLayout(ctx, layout);
+    ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
+    UINT stride = sizeof pts[0], offset = 0;
+    ID3D11DeviceContext_IASetVertexBuffers(ctx, 0, 1, &vb, &stride, &offset);
+    ID3D11DeviceContext_VSSetShader(ctx, vs, NULL, 0);
+    ID3D11DeviceContext_GSSetShader(ctx, gs, NULL, 0);
+    ID3D11DeviceContext_PSSetShader(ctx, ps, NULL, 0);
+    ID3D11DeviceContext_Draw(ctx, 2, 0);
+
+    UINT32 a = read_pixel(dev, ctx, rt, 10, 50), b = read_pixel(dev, ctx, rt, 50, 10);
+    UINT32 c = read_pixel(dev, ctx, rt, 50, 50), d = read_pixel(dev, ctx, rt, 10, 10);
+    printf("     sprites: %08x %08x %08x %08x\n", (unsigned)a, (unsigned)b, (unsigned)c, (unsigned)d);
+    CHECK(a == 0xff00ffffu && b == 0xffff00ffu);
+    CHECK(c == 0xff000000u && d == 0xff000000u);
+
+    ID3D11DeviceContext_ClearState(ctx);
+    ID3D11RasterizerState_Release(rs);
+    ID3D11Buffer_Release(vb);
+    ID3D11InputLayout_Release(layout);
+    ID3D11PixelShader_Release(ps);
+    ID3D11GeometryShader_Release(gs);
+    ID3D11VertexShader_Release(vs);
+    ID3D11RenderTargetView_Release(rtv);
+    ID3D11Texture2D_Release(rt);
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     D3D_FEATURE_LEVEL want[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0};
@@ -288,6 +351,7 @@ int main(void) {
     basics(dev, ctx);
     triangle(dev, ctx);
     textured(dev, ctx);
+    sprites(dev, ctx);
     ID3D11DeviceContext_Release(ctx);
     CHECK(ID3D11Device_Release(dev) == 0);
     if (failures) {

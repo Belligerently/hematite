@@ -74,6 +74,9 @@ pub(crate) unsafe fn data<'a, T: 'static>(this: u64) -> &'a T {
 
 /// The object's data, if it is a `T`.
 pub(crate) unsafe fn try_data<'a, T: 'static>(this: u64) -> Option<&'a T> {
+    if this == 0 {
+        return None;
+    }
     (*(this as *const Unk)).data.downcast_ref::<T>()
 }
 

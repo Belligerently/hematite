@@ -133,6 +133,13 @@ unsafe extern "win64" fn dxgi_get_private_data(_this: u64, _guid: u64, size: *mu
     DXGI_ERROR_NOT_FOUND
 }
 
+/// `IUnknown::AddRef`/`Release` through the object's own vtable (for
+/// objects that aren't ours, like the title's `CoreWindow`).
+unsafe fn com_call(obj: u64, slot: usize) -> u32 {
+    let f: unsafe extern "win64" fn(u64) -> u32 = std::mem::transmute(*(*(obj as *const *const u64)).add(slot));
+    f(obj)
+}
+
 /// A reference to `obj` answering `riid` (through its own QueryInterface).
 unsafe fn query(obj: u64, riid: *const u8, out: *mut u64) -> HRESULT {
     let qi: unsafe extern "win64" fn(u64, *const u8, *mut u64) -> HRESULT =
@@ -677,7 +684,7 @@ impl Drop for SwapChain {
                 unk::release(back);
             }
             if self.window != 0 {
-                unk::release(self.window);
+                com_call(self.window, 2);
             }
             unk::release(self.device);
         }
@@ -824,7 +831,7 @@ unsafe fn create(device: u64, desc: Desc1, window: u64, onscreen: bool, out: *mu
     };
     unk::add_ref(device);
     if window != 0 {
-        unk::add_ref(window);
+        com_call(window, 1);
     }
     *out = unk::create(
         swap_chain_class(),
@@ -991,7 +998,17 @@ unsafe fn maybe_screenshot(back: u64) {
 unsafe fn present(this: u64, sync: u32) -> HRESULT {
     let s = sc(this);
     let Some(g) = gpu() else { return E_FAIL };
-    s.presents.fetch_add(1, Ordering::Relaxed);
+    let n = s.presents.fetch_add(1, Ordering::Relaxed) + 1;
+    if n.is_multiple_of(120) && std::env::var_os("HEMATITE_D3D11_STATS").is_some() {
+        let v: Vec<u64> = crate::vk::STATS.iter().map(|c| c.swap(0, Ordering::Relaxed)).collect();
+        eprintln!(
+            "hematite: per frame: {:.1} submits, {:.1} passes, {:.1} other operations, {:.2} ms waiting",
+            v[0] as f64 / 120.0,
+            v[1] as f64 / 120.0,
+            v[2] as f64 / 120.0,
+            v[3] as f64 / 120.0 / 1000.0
+        );
+    }
     let back = *s.back.lock().unwrap_or_else(|e| e.into_inner());
     maybe_screenshot(back);
     if !s.onscreen {

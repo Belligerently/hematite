@@ -515,8 +515,8 @@ GL ES instead; those two names belong to the host like system DLLs.
 and swap chains report `DXGI_ERROR_UNSUPPORTED`: what Windows says without
 a usable GPU. Titles handle that and carry on.
 
-**Direct3D 11 on Vulkan (`d3d11/`, `vk.rs`).** Opt-in for now
-(`HEMATITE_D3D11=1`), on a Vulkan 1.3 GPU with `VK_KHR_push_descriptor`.
+**Direct3D 11 on Vulkan (`d3d11/`, `vk.rs`).** On a Vulkan 1.3 GPU with
+`VK_KHR_push_descriptor` (`HEMATITE_D3D11=0` turns it off).
 
 - *Device and resources (`d3d11/mod.rs`):* buffers, 2D textures (mips,
   arrays, cubes, block-compressed formats), render-target, depth-stencil
@@ -526,15 +526,16 @@ a usable GPU. Titles handle that and carry on.
   translated to SPIR-V when it's created. Every register is four 32-bit
   lanes kept as floats and bitcast for integer instructions; control flow
   maps onto SPIR-V's structured constructs. Resources get fixed bindings in
-  one push-descriptor set. Geometry, tessellation and compute shaders
-  aren't translated yet.
+  one push-descriptor set. Vertex, pixel and geometry shaders are
+  translated; tessellation and compute shaders aren't yet.
 - *Context (`context.rs`):* draws are recorded into one Vulkan command
   buffer inside a dynamic-rendering pass for the bound targets; pipelines
   are built on first use per shader/layout/target/blend combination, with
   everything else dynamic state. D3D's upward clip-space Y becomes a
   negative-height viewport. Every image stays in `GENERAL` layout with full
   barriers between non-draw operations; `Map` for reading and `Present`
-  submit and wait. `Map(WRITE_DISCARD)` renames the buffer.
+  submit and wait. `Map(WRITE_DISCARD)` renames the buffer, reusing old
+  versions once the GPU is done with them.
 - *DXGI (`dxgi.rs`):* one adapter (the GPU) with one output, `IDXGIDevice`,
   and swap chains for `CoreWindow`, a window Hematite opens (HWND), or
   composition (off screen). `Present` blits the back buffer into a Vulkan

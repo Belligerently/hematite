@@ -74,7 +74,7 @@ shows exactly what each title needs and what's still missing.
 | UWP app model (`CoreApplication`, windows) | ✅ Working |
 | GL ES graphics (titles that ship ANGLE) | ✅ Working |
 | Keyboard, mouse and gamepad input, XAudio2 audio, networking (Winsock) | ✅ Working |
-| Direct3D 11 → Vulkan (vertex/pixel shaders, swap chains, draws; opt-in) | 🚧 In progress |
+| Direct3D 11 → Vulkan (vertex, pixel and geometry shaders; swap chains) | ✅ Working (first version) |
 | Loading emulator cores and games | ⏳ Next |
 | Retail games | 🔬 Research |
 

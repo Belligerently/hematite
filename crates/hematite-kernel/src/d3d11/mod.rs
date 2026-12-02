@@ -120,6 +120,12 @@ const IID_VS: Guid = iid(
     0x4289,
     [0x88, 0x97, 0x22, 0xf8, 0x92, 0x8b, 0x72, 0xf3],
 );
+const IID_GS: Guid = iid(
+    0x38325b96,
+    0xeffb,
+    0x4022,
+    [0xba, 0x02, 0x2e, 0x79, 0x5b, 0x70, 0x27, 0x5c],
+);
 const IID_PS: Guid = iid(
     0xea82e40d,
     0x51dc,
@@ -158,11 +164,10 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
     }
 }
 
-/// Direct3D 11 needs a Vulkan 1.3 GPU, and is opt-in (`HEMATITE_D3D11=1`)
-/// until geometry shaders work: titles that get a device stop falling back
-/// to their other renderers.
+/// Direct3D 11 is on when there's a Vulkan 1.3 GPU; `HEMATITE_D3D11=0`
+/// turns it off (titles then fall back as on a PC without Direct3D).
 pub(crate) fn enabled() -> bool {
-    std::env::var_os("HEMATITE_D3D11").is_some_and(|v| v == "1") && gpu().is_some()
+    std::env::var_os("HEMATITE_D3D11").is_none_or(|v| v != "0") && gpu().is_some()
 }
 
 macro_rules! p {
@@ -308,7 +313,7 @@ pub(crate) fn format(dxgi: u32, depth: bool) -> Option<Fmt> {
         57 => plain(F::R16_UINT, 2),
         58 => plain(F::R16_SNORM, 2),
         59 => plain(F::R16_SINT, 2),
-        60 | 61 => plain(F::R8_UNORM, 1),
+        60 | 61 | 65 => plain(F::R8_UNORM, 1),
         62 => plain(F::R8_UINT, 1),
         63 => plain(F::R8_SNORM, 1),
         64 => plain(F::R8_SINT, 1),
@@ -472,6 +477,9 @@ pub(crate) struct BufferRes {
     pub desc: BufferDesc,
     pub host: bool,
     pub current: Mutex<Arc<Buffer>>,
+    /// Earlier versions of a renamed buffer, with the submission count at
+    /// which they were replaced: reusable once that has completed.
+    pub spare: Mutex<Vec<(u64, Arc<Buffer>)>>,
 }
 
 /// A 2D texture (with mips and array layers): a GPU image, or for
@@ -690,8 +698,8 @@ class!(device_class, {
                 ("CreateInputLayout", p!(create_input_layout)),
                 ("CreateVertexShader", p!(create_vertex_shader)),
                 ("CreatePixelShader", p!(create_pixel_shader)),
-                ("CreateGeometryShader", p!(create_unsupported_shader)),
-                ("CreateGeometryShaderWithStreamOutput", p!(create_unsupported_so_shader)),
+                ("CreateGeometryShader", p!(create_geometry_shader)),
+                ("CreateGeometryShaderWithStreamOutput", p!(create_so_shader)),
                 ("CreateHullShader", p!(create_unsupported_shader)),
                 ("CreateDomainShader", p!(create_unsupported_shader)),
                 ("CreateComputeShader", p!(create_unsupported_shader)),
@@ -781,6 +789,9 @@ class!(input_layout_class, {
 });
 class!(vs_class, {
     child_class("ID3D11VertexShader", vec![IID_VS], &[], vec![])
+});
+class!(gs_class, {
+    child_class("ID3D11GeometryShader", vec![IID_GS], &[], vec![])
 });
 class!(ps_class, {
     child_class("ID3D11PixelShader", vec![IID_PS], &[], vec![])
@@ -880,7 +891,7 @@ unsafe extern "win64" fn d3d11_create_device(
         }
     }
     if !enabled() {
-        crate::com::note_once("D3D11: off (set HEMATITE_D3D11=1 to try it; it needs a Vulkan 1.3 GPU)".into());
+        crate::com::note_once("D3D11: unavailable (no Vulkan 1.3 GPU, or HEMATITE_D3D11=0)".into());
         return DXGI_ERROR_UNSUPPORTED;
     }
     let chosen = if levels.is_null() || count == 0 {
@@ -986,6 +997,7 @@ unsafe extern "win64" fn create_buffer(
                 desc,
                 host,
                 current: Mutex::new(Arc::new(buffer)),
+                spare: Mutex::new(Vec::new()),
             }),
         },
     );
@@ -1387,7 +1399,19 @@ unsafe extern "win64" fn create_srv(this: u64, resource: u64, desc: *const [u32;
             .min(tex.desc.array - desc[4].min(tex.desc.array));
     }
     let Some(g) = gpu() else { return E_FAIL };
-    let view = match g.create_view(image.image, kind, vkf, range) {
+    // DXGI_FORMAT_A8_UNORM lives in the red channel: read it as alpha.
+    let view_format = if desc[0] == 0 { tex.desc.format } else { desc[0] };
+    let components = if view_format == 65 {
+        vk::ComponentMapping {
+            r: vk::ComponentSwizzle::ZERO,
+            g: vk::ComponentSwizzle::ZERO,
+            b: vk::ComponentSwizzle::ZERO,
+            a: vk::ComponentSwizzle::R,
+        }
+    } else {
+        vk::ComponentMapping::default()
+    };
+    let view = match g.create_view_mapped(image.image, kind, vkf, range, components) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("hematite: D3D11 SRV: {e}");
@@ -1504,31 +1528,56 @@ unsafe extern "win64" fn create_pixel_shader(
 /// creating one fails (titles usually fall back or report it).
 unsafe extern "win64" fn create_unsupported_shader(
     _this: u64,
-    _code: *const u8,
-    _len: usize,
+    code: *const u8,
+    len: usize,
     _link: u64,
     out: *mut u64,
 ) -> HRESULT {
     crate::com::note_once("D3D11: geometry, tessellation and compute shaders aren't supported yet".into());
+    if std::env::var_os("HEMATITE_DUMP_SHADERS").is_some() && !code.is_null() {
+        let id = new_id();
+        let _ = std::fs::write(
+            format!("hematite-shader-{id}.dxbc"),
+            std::slice::from_raw_parts(code, len),
+        );
+    }
     if !out.is_null() {
         *out = 0;
     }
     E_INVALIDARG
 }
 
-unsafe extern "win64" fn create_unsupported_so_shader(
+unsafe extern "win64" fn create_so_shader(
     this: u64,
     code: *const u8,
     len: usize,
     _decl: u64,
-    _n: u32,
+    n: u32,
     _strides: u64,
     _ns: u32,
     _rast: u32,
     link: u64,
     out: *mut u64,
 ) -> HRESULT {
-    create_unsupported_shader(this, code, len, link, out)
+    if n != 0 {
+        crate::com::note_once("D3D11: stream output isn't supported yet".into());
+        return create_unsupported_shader(this, code, len, link, out);
+    }
+    create_geometry_shader(this, code, len, link, out)
+}
+
+unsafe extern "win64" fn create_geometry_shader(
+    this: u64,
+    code: *const u8,
+    len: usize,
+    _link: u64,
+    out: *mut u64,
+) -> HRESULT {
+    if gpu().is_none_or(|g| g.features.geometry_shader == vk::FALSE) {
+        crate::com::note_once("D3D11: the GPU has no geometry shaders".into());
+        return E_INVALIDARG;
+    }
+    create_shader(this, code, len, out, dxbc::Stage::Geometry, gs_class())
 }
 
 /// `CreateInputLayout(elements, count, vsBytecode, length, &layout)`;

@@ -65,7 +65,7 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
 
 fn note() {
     if !crate::d3d11::enabled() {
-        crate::com::note_once("DXGI lists no adapters: Direct3D 11 is off (HEMATITE_D3D11=1 turns it on)".into());
+        crate::com::note_once("DXGI lists no adapters: no Vulkan 1.3 GPU for Direct3D (or HEMATITE_D3D11=0)".into());
     }
 }
 
@@ -244,7 +244,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn factory_has_no_adapters() {
+    fn factory_lists_the_gpu_or_nothing() {
         unsafe {
             let mut f = 0usize;
             assert_eq!(create_dxgi_factory(IID_IDXGIFACTORY1.as_ptr(), &mut f), S_OK);
@@ -252,7 +252,14 @@ mod tests {
             let enum1: unsafe extern "win64" fn(usize, u32, *mut usize) -> i32 = std::mem::transmute(*vt.add(12));
             let is_current: unsafe extern "win64" fn(usize) -> i32 = std::mem::transmute(*vt.add(13));
             let mut adapter = 1usize;
-            assert_eq!(enum1(f, 0, &mut adapter), DXGI_ERROR_NOT_FOUND);
+            if crate::d3d11::enabled() {
+                // With a Vulkan GPU, the GPU is adapter 0, and the only one.
+                assert_eq!(enum1(f, 0, &mut adapter), S_OK);
+                assert_ne!(adapter, 0);
+                assert_eq!(enum1(f, 1, &mut adapter), DXGI_ERROR_NOT_FOUND);
+            } else {
+                assert_eq!(enum1(f, 0, &mut adapter), DXGI_ERROR_NOT_FOUND);
+            }
             assert_eq!((adapter, is_current(f)), (0, 1));
             assert_eq!(f_release(f as *mut Factory), 0);
             let bogus = [0u8; 16];

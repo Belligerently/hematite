@@ -36,6 +36,9 @@ pub(crate) struct Gpu {
     pub device_id: u32,
     pub vram: u64,
     rec: Mutex<Recording>,
+    /// Completed submissions; work recorded before a value was reached has
+    /// finished on the GPU.
+    epoch: std::sync::atomic::AtomicU64,
 }
 
 /// The command buffer being recorded, the render pass open in it, and
@@ -66,6 +69,14 @@ pub(crate) struct RenderPass {
 // lock.
 unsafe impl Send for Gpu {}
 unsafe impl Sync for Gpu {}
+
+/// Counters for `HEMATITE_D3D11_STATS`: submissions, render passes begun,
+/// operations recorded outside passes, and time spent waiting (µs).
+pub(crate) static STATS: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+
+fn count(i: usize, n: u64) {
+    STATS[i].fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+}
 
 /// The process's GPU, or `None` without a usable Vulkan driver.
 pub(crate) fn gpu() -> Option<&'static Gpu> {
@@ -150,6 +161,7 @@ impl Gpu {
         let supported = instance.get_physical_device_features(physical);
         let features = vk::PhysicalDeviceFeatures {
             independent_blend: supported.independent_blend,
+            geometry_shader: supported.geometry_shader,
             fill_mode_non_solid: supported.fill_mode_non_solid,
             depth_clamp: supported.depth_clamp,
             sampler_anisotropy: supported.sampler_anisotropy,
@@ -214,6 +226,7 @@ impl Gpu {
             device_id: props.device_id,
             vram,
             rec: Mutex::new(Recording::default()),
+            epoch: std::sync::atomic::AtomicU64::new(0),
         })
     }
 
@@ -389,12 +402,25 @@ impl Gpu {
         format: vk::Format,
         range: vk::ImageSubresourceRange,
     ) -> Result<View, String> {
+        self.create_view_mapped(image, kind, format, range, vk::ComponentMapping::default())
+    }
+
+    /// A view whose channels are remapped (alpha-only formats, for one).
+    pub(crate) unsafe fn create_view_mapped(
+        &self,
+        image: vk::Image,
+        kind: vk::ImageViewType,
+        format: vk::Format,
+        range: vk::ImageSubresourceRange,
+        components: vk::ComponentMapping,
+    ) -> Result<View, String> {
         self.device
             .create_image_view(
                 &vk::ImageViewCreateInfo::default()
                     .image(image)
                     .view_type(kind)
                     .format(format)
+                    .components(components)
                     .subresource_range(range),
                 None,
             )
@@ -453,6 +479,7 @@ impl Gpu {
     /// Record work outside any render pass, fenced by barriers.
     pub(crate) unsafe fn outside<R>(&self, f: impl FnOnce(vk::CommandBuffer) -> R) -> R {
         let mut rec = self.rec.lock().unwrap_or_else(|e| e.into_inner());
+        count(2, 1);
         self.end_pass(&mut rec);
         let cb = self.begin(&mut rec);
         self.barrier(cb);
@@ -503,9 +530,15 @@ impl Gpu {
                 }
             }
             self.device.cmd_begin_rendering(cb, &info);
+            count(1, 1);
             rec.pass = Some(pass.clone());
         }
         f(rec.cb.expect("recording"))
+    }
+
+    /// The number of submissions that have completed.
+    pub(crate) fn epoch(&self) -> u64 {
+        self.epoch.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// Whether `pass` is the open render pass.
@@ -544,14 +577,18 @@ impl Gpu {
         if signal != vk::Semaphore::null() {
             submit = submit.signal_semaphores(&signals);
         }
+        let started = std::time::Instant::now();
         let r = {
             let queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
             self.device
                 .queue_submit(*queue, &[submit], fence)
                 .and_then(|_| self.device.wait_for_fences(&[fence], true, u64::MAX))
         };
+        count(0, 1);
+        count(3, started.elapsed().as_micros() as u64);
         self.device.destroy_fence(fence, None);
         self.device.free_command_buffers(self.pool, &cbs);
+        self.epoch.fetch_add(1, std::sync::atomic::Ordering::Release);
         self.destroy_retired(&mut rec);
         r.map_err(|e| format!("vkQueueSubmit: {e}"))
     }

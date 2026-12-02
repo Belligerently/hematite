@@ -32,22 +32,26 @@ distributed by the libretro project. Hematite never redistributes it.
 | After mouse input | 380 / 463 (82%) | The menu works with the mouse too: a scripted click on Online Updater opens it, and RetroArch draws its cursor where the pointer is. Checked on X11 (inside gamescope) as well as Wayland. |
 | After the C++ library runtime | 452 / 463 (98%) | All 81 `MSVCP140_APP` imports: the library's `std::` exceptions, `exception_ptr`, the Concurrency task scheduler, `char` streams and the "C" locale. Left: `d3d12` and `D3DCompiler_47` (2 each), `IPHLPAPI` (2), and a few WinRT and COM leftovers. |
 | After the system leftovers | 459 / 463 (99%) | Network adapters (`IPHLPAPI`, from Linux's interface list), file security (SIDs and ACLs, accepted without changing Linux permissions) and the free-threaded marshaler. Only graphics is left: `d3d12` and `D3DCompiler_47`. |
+| After Direct3D 11 | 461 / 463 (99.6%) | **Runs as an Xbox, on its Direct3D 11 renderer** (Ozone menu, 165 fps with vsync on a 165 Hz display, NVIDIA RTX 5070 Ti). Its HLSL is compiled by vkd3d's `libvkd3d-utils-1.dll` (Fedora: `mingw64-vkd3d`) through `D3DCompile`; its sprite geometry shader is translated with the rest. Left: `d3d12` (2). |
 
 Next: cores and content (loading a core DLL from the package, then a game).
 
 ## Running it today
 
-Run it as a **Windows PC** rather than an Xbox: on Xbox, RetroArch always
-uses Direct3D 11, which Hematite doesn't have yet.
+Just press Play (or `hematite run RetroArch-msvc2019-UWP_x64.appx`). As an
+Xbox, RetroArch uses its Direct3D 11 renderer, which Hematite runs on
+Vulkan. It compiles its shaders at run time, which needs vkd3d's Windows
+build (Fedora: `sudo dnf install mingw64-vkd3d`).
+
+Without a Vulkan 1.3 GPU or vkd3d, run it as a **Windows PC** instead,
+where it uses GL ES:
 
 - **Desktop app:** open RetroArch's page and set *Title settings → Run as*
   to *Windows PC*, then press Play.
 - **Command line:** `hematite run --desktop RetroArch-msvc2019-UWP_x64.appx`
 
-The **first launch exits by itself**: RetroArch's Direct3D 11 driver finds no
-graphics adapter, so it switches its config to GL and quits. From the second
-launch on, the menu draws, responds to the keyboard and gamepads, and plays
-sound.
+As a Windows PC, the first launch may exit by itself after RetroArch
+switches its config to GL; from the second launch on the menu draws.
 
 ## What's missing, by area
 
@@ -63,7 +67,7 @@ sound.
 | Kernel (`api-ms-win-core-*`) | ~~30~~ 0 | Done: SList, condition variables, `InitOnceBegin/Complete`, `Find*File`, the `*FromApp` file functions, file mapping, time conversion, memory status. |
 | C runtime (`api-ms-win-crt-*`) | ~~25~~ 0 | Done: `strtok`, `*_s` variants, `strftime`/`mktime`/`localtime`, `sscanf`, `_lseek`, `wcstombs`/`mbstowcs`, `rand`... |
 | `VCRUNTIME140(_1)_APP` | ~~8~~ 0 | Done: `_CxxThrowException`, `__CxxFrameHandler4` (and 3), `__std_exception_copy/destroy`, `__current_exception*`, `_purecall`, `__intrinsic_setjmp`. |
-| Graphics | ~~6~~ 4 | `dxgi` and `D3D11CreateDevice` answer "no adapters"/"unsupported". Left: `d3d12` (device creation, root signatures) and `D3DCompiler_47`. |
+| Graphics | ~~6~~ 2 | Done: DXGI and Direct3D 11 on Vulkan; `D3DCompile`/`D3DCompileFromFile` through vkd3d's compiler. Left: `d3d12` (device creation, root signatures). |
 | Audio / input | ~~3~~ 0 | XAudio2 is mixed to PipeWire; `XInputUap` reads Linux gamepads. |
 
 ## Bundled Microsoft DLLs
