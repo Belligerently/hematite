@@ -28,9 +28,10 @@ distributed by the libretro project. Hematite never redistributes it.
 | After GL ES passthrough | 355 / 463 (77%) | **Draws its menu.** With `video_driver = "gl"` and the desktop device family (see below), RetroArch renders its Ozone menu through the host's GL ES (it's been seen on an NVIDIA RTX 5070 Ti, GL ES 3.2). It runs without audio and controllers for now. As an Xbox it insists on Direct3D 11, which reports "no adapters" and makes it fall back by restarting. |
 | After keyboard and gamepad input | 355 / 463 (77%) | **The menu is usable from the keyboard** (arrows, Enter, Backspace...), checked with scripted presses: Down + Enter opens Load Content. Controllers go through XInput on Linux gamepads (not tried with a real controller yet). Still silent. |
 | After XAudio2 | 355 / 463 (77%) | **Audio works.** RetroArch's XAudio2 driver starts ("using 64 ms latency") and its stream shows up in PipeWire as "Hematite: RetroArch". |
-| After Winsock | 380 / 463 (82%) | All 25 `WS2_32` imports work (Online Updater, netplay). Left in networking: `IPHLPAPI` (adapter list, LAN netplay discovery). |
+| After Winsock | 380 / 463 (82%) | All 25 `WS2_32` imports work (Online Updater, netplay). Left in networking then: `IPHLPAPI` (adapter list, LAN netplay discovery). |
 | After mouse input | 380 / 463 (82%) | The menu works with the mouse too: a scripted click on Online Updater opens it, and RetroArch draws its cursor where the pointer is. Checked on X11 (inside gamescope) as well as Wayland. |
 | After the C++ library runtime | 452 / 463 (98%) | All 81 `MSVCP140_APP` imports: the library's `std::` exceptions, `exception_ptr`, the Concurrency task scheduler, `char` streams and the "C" locale. Left: `d3d12` and `D3DCompiler_47` (2 each), `IPHLPAPI` (2), and a few WinRT and COM leftovers. |
+| After the system leftovers | 459 / 463 (99%) | Network adapters (`IPHLPAPI`, from Linux's interface list), file security (SIDs and ACLs, accepted without changing Linux permissions) and the free-threaded marshaler. Only graphics is left: `d3d12` and `D3DCompiler_47`. |
 
 Next: cores and content (loading a core DLL from the package, then a game).
 
@@ -56,9 +57,10 @@ sound.
 | `libGLESv2` / `libEGL` (ANGLE) | ~~83~~ 0 | Shipped inside the package, but not loaded: Hematite answers for both names with the host's EGL and GL ES. |
 | `vccorlib140_app` (C++/CX runtime) | ~~34~~ 0 | Done: `Heap` allocation with control blocks, `Platform::Object`/`Delegate`, `Platform::Exception` and all `__abi_WinRTraise*`, `__abi_translateCurrentException`, activation entry points, `GetIidsFn`, `Rect` properties. `GetIBoxArrayVtable` exists but returns null. |
 | `WS2_32` (sockets) | ~~25~~ 0 | Done: on Linux sockets, by ordinal and name. |
-| `IPHLPAPI` | 2 | `GetAdaptersAddresses`, `GetBestInterfaceEx` (network adapter info). |
-| WinRT core (`api-ms-win-core-winrt*`, COM) | 15 → 1 | Done: `HSTRING` functions, `RoInitialize`, error reporting, `CoTaskMem*`. Left: `CoCreateFreeThreadedMarshaler`. |
-| Kernel (`api-ms-win-core-*`) | ~~30~~ 1 | Done: SList, condition variables, `InitOnceBegin/Complete`, `Find*File`, the `*FromApp` file functions, file mapping, time conversion, memory status. Left: `CoCreateFreeThreadedMarshaler` (WinRT). |
+| `IPHLPAPI` | ~~2~~ 0 | Done: `GetAdaptersAddresses` (Linux interfaces, their addresses, MAC, MTU, up/down) and `GetBestInterfaceEx` (the routed interface). |
+| Security (`api-ms-win-security-*`) | ~~4~~ 0 | Done: `ConvertStringSidToSidW`, `GetSecurityInfo`, `SetEntriesInAclW`, `SetSecurityInfo`. Real SIDs and ACLs are built; new ACLs are accepted but not applied, since a title's files already belong to the user. |
+| WinRT core (`api-ms-win-core-winrt*`, COM) | ~~15~~ 0 | Done: `HSTRING` functions, `RoInitialize`, error reporting, `CoTaskMem*`, `CoCreateFreeThreadedMarshaler`. |
+| Kernel (`api-ms-win-core-*`) | ~~30~~ 0 | Done: SList, condition variables, `InitOnceBegin/Complete`, `Find*File`, the `*FromApp` file functions, file mapping, time conversion, memory status. |
 | C runtime (`api-ms-win-crt-*`) | ~~25~~ 0 | Done: `strtok`, `*_s` variants, `strftime`/`mktime`/`localtime`, `sscanf`, `_lseek`, `wcstombs`/`mbstowcs`, `rand`... |
 | `VCRUNTIME140(_1)_APP` | ~~8~~ 0 | Done: `_CxxThrowException`, `__CxxFrameHandler4` (and 3), `__std_exception_copy/destroy`, `__current_exception*`, `_purecall`, `__intrinsic_setjmp`. |
 | Graphics | ~~6~~ 4 | `dxgi` and `D3D11CreateDevice` answer "no adapters"/"unsupported". Left: `d3d12` (device creation, root signatures) and `D3DCompiler_47`. |

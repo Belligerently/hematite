@@ -325,3 +325,9 @@ fn winsock_over_loopback() {
     let Some(_) = build_titles() else { return };
     run_checks_at_both_bases(&net_dir().join("build/net.exe"));
 }
+
+#[test]
+fn adapters_security_and_marshaling() {
+    let Some(_) = build_titles() else { return };
+    run_checks_at_both_bases(&net_dir().join("build/system.exe"));
+}

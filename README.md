@@ -80,7 +80,7 @@ shows exactly what each title needs and what's still missing.
 
 Real-world progress is tracked per title. RetroArch's UWP build currently
 draws its menu through GL ES passthrough, takes keyboard and gamepad input
-and plays audio, with 452 of its 463 imports
+and plays audio, with 459 of its 463 imports
 answered by Hematite (see
 [docs/compatibility/retroarch-uwp.md](docs/compatibility/retroarch-uwp.md)).
 

@@ -26,11 +26,13 @@ mod graphics;
 mod handles;
 mod input;
 mod iostream;
+mod iphlp;
 mod kernel32;
 mod keys;
 mod net;
 mod ppl;
 mod process;
+mod security;
 pub mod seh;
 mod stl;
 mod stlexc;
@@ -86,6 +88,9 @@ pub fn dll_family(dll: &str) -> String {
     if let Some(set) = stem.strip_prefix("api-ms-win-") {
         if set.starts_with("core-") {
             return "kernel".into();
+        }
+        if set.starts_with("security-") {
+            return "advapi32".into();
         }
     }
     stem.to_string()
@@ -190,6 +195,10 @@ pub fn resolve(dll: &str, name: &str) -> Option<ExportAddr> {
         "d3d11" => d3d11::resolve(name),
         "xaudio" => audio::resolve(name),
         "ws2_32" | "wsock32" => net::resolve(name),
+        "iphlpapi" => iphlp::resolve(name),
+        "advapi32" => security::resolve(name),
+        // COM's memory and marshaling functions (also in api-ms-win-core-com).
+        "ole32" | "combase" => kernel32::resolve(name).filter(|_| name.starts_with("Co")),
         "gles" => gles::gl_lookup(name),
         _ => None,
     }

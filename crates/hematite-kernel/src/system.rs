@@ -33,6 +33,7 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
         CoTaskMemAlloc,
         CoTaskMemRealloc,
         CoTaskMemFree,
+        CoCreateFreeThreadedMarshaler,
     )
 }
 
@@ -297,5 +298,162 @@ mod tests {
         let t = ticks_from_systemtime(&st).unwrap();
         assert_eq!(systemtime_from_ticks(t), st); // 2026-12-01 is a Tuesday (2)
         assert_eq!(systemtime_from_ticks(EPOCH_TICKS)[..4], [1970, 1, 4, 1]);
+    }
+}
+
+// ------------------------------------------------------------------ free-threaded marshaler
+
+/// `CoCreateFreeThreadedMarshaler(outer, &marshaler)`: the aggregated
+/// object WinRT and C++/CX objects use to say "callable from any thread".
+/// Its inner `IUnknown` hands out `IMarshal` and `IAgileObject`, whose
+/// `IUnknown` methods go to the outer object. Hematite has one process and
+/// no apartments, so nothing is ever marshaled: `IMarshal`'s own methods
+/// are named traps.
+#[repr(C)]
+struct Ftm {
+    /// The non-delegating `IUnknown` (what `CoCreate...` returns).
+    inner: u64,
+    /// `IMarshal` (also answers for `IAgileObject`).
+    marshal: u64,
+    refs: std::sync::atomic::AtomicU32,
+    /// The controlling object, or this object's inner part when not
+    /// aggregated.
+    outer: u64,
+}
+
+const IID_IMARSHAL: crate::com::Guid = crate::com::guid(3, 0, 0, [0xc0, 0, 0, 0, 0, 0, 0, 0x46]);
+const IID_IAGILEOBJECT: crate::com::Guid = crate::com::guid(
+    0x94ea2b94,
+    0xe9cc,
+    0x49e0,
+    [0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90],
+);
+const E_NOINTERFACE: i32 = 0x8000_4002u32 as i32;
+const E_POINTER: i32 = 0x8000_4003u32 as i32;
+
+fn ftm_vtables() -> &'static (Vec<usize>, Vec<usize>) {
+    static V: std::sync::OnceLock<(Vec<usize>, Vec<usize>)> = std::sync::OnceLock::new();
+    V.get_or_init(|| {
+        let inner = vec![
+            ftm_inner_qi as *const () as usize,
+            ftm_inner_add_ref as *const () as usize,
+            ftm_inner_release as *const () as usize,
+        ];
+        let mut marshal = vec![
+            ftm_outer_qi as *const () as usize,
+            ftm_outer_add_ref as *const () as usize,
+            ftm_outer_release as *const () as usize,
+        ];
+        for m in [
+            "GetUnmarshalClass",
+            "GetMarshalSizeMax",
+            "MarshalInterface",
+            "UnmarshalInterface",
+            "ReleaseMarshalData",
+            "DisconnectObject",
+        ] {
+            marshal.push(crate::com::trap(format!("FreeThreadedMarshaler.{m}")));
+        }
+        (inner, marshal)
+    })
+}
+
+unsafe fn com_call<R>(obj: u64, slot: usize) -> unsafe extern "win64" fn(u64) -> R {
+    std::mem::transmute(*((*(obj as *const u64)) as *const usize).add(slot))
+}
+
+unsafe extern "win64" fn ftm_inner_qi(this: *mut Ftm, iid: *const u8, out: *mut u64) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    let iid = crate::com::read_guid(iid);
+    if iid == crate::com::IID_IUNKNOWN {
+        ftm_inner_add_ref(this);
+        *out = this as u64;
+    } else if iid == IID_IMARSHAL || iid == IID_IAGILEOBJECT {
+        ftm_outer_add_ref(std::ptr::addr_of_mut!((*this).marshal) as u64);
+        *out = std::ptr::addr_of_mut!((*this).marshal) as u64;
+    } else {
+        *out = 0;
+        return E_NOINTERFACE;
+    }
+    0
+}
+
+unsafe extern "win64" fn ftm_inner_add_ref(this: *mut Ftm) -> u32 {
+    (*this).refs.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+}
+
+unsafe extern "win64" fn ftm_inner_release(this: *mut Ftm) -> u32 {
+    let n = (*this).refs.fetch_sub(1, std::sync::atomic::Ordering::AcqRel) - 1;
+    if n == 0 {
+        drop(Box::from_raw(this));
+    }
+    n
+}
+
+/// The `Ftm` behind its `IMarshal` pointer.
+unsafe fn ftm_of(iface: u64) -> *mut Ftm {
+    (iface - 8) as *mut Ftm
+}
+
+unsafe extern "win64" fn ftm_outer_qi(iface: u64, iid: *const u8, out: *mut u64) -> i32 {
+    let outer = (*ftm_of(iface)).outer;
+    let f: unsafe extern "win64" fn(u64, *const u8, *mut u64) -> i32 =
+        std::mem::transmute(*((*(outer as *const u64)) as *const usize));
+    f(outer, iid, out)
+}
+
+unsafe extern "win64" fn ftm_outer_add_ref(iface: u64) -> u32 {
+    let outer = (*ftm_of(iface)).outer;
+    com_call::<u32>(outer, 1)(outer)
+}
+
+unsafe extern "win64" fn ftm_outer_release(iface: u64) -> u32 {
+    let outer = (*ftm_of(iface)).outer;
+    com_call::<u32>(outer, 2)(outer)
+}
+
+unsafe extern "win64" fn CoCreateFreeThreadedMarshaler(outer: u64, out: *mut u64) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    let (inner, marshal) = ftm_vtables();
+    let ftm = Box::into_raw(Box::new(Ftm {
+        inner: inner.as_ptr() as u64,
+        marshal: marshal.as_ptr() as u64,
+        refs: std::sync::atomic::AtomicU32::new(1),
+        outer,
+    }));
+    if outer == 0 {
+        (*ftm).outer = ftm as u64;
+    }
+    *out = ftm as u64;
+    0
+}
+
+#[cfg(test)]
+mod ftm_tests {
+    use super::*;
+
+    #[test]
+    fn hands_out_imarshal_through_the_outer_object() {
+        unsafe {
+            let mut ftm = 0u64;
+            assert_eq!(CoCreateFreeThreadedMarshaler(0, &mut ftm), 0);
+            let mut m = 0u64;
+            let qi: unsafe extern "win64" fn(u64, *const u8, *mut u64) -> i32 =
+                std::mem::transmute(*((*(ftm as *const u64)) as *const usize));
+            assert_eq!(qi(ftm, IID_IMARSHAL.as_ptr(), &mut m), 0);
+            assert_eq!(m, ftm + 8);
+            assert_eq!(qi(ftm, IID_IAGILEOBJECT.as_ptr(), &mut m), 0);
+            let mut none = 1u64;
+            assert_eq!(qi(ftm, [9u8; 16].as_ptr(), &mut none), E_NOINTERFACE);
+            assert_eq!(none, 0);
+            // Not aggregated: the outer object is the FTM itself (3 refs now).
+            assert_eq!(com_call::<u32>(m, 2)(m), 2);
+            assert_eq!(com_call::<u32>(m, 2)(m), 1);
+            assert_eq!(com_call::<u32>(ftm, 2)(ftm), 0);
+        }
     }
 }
