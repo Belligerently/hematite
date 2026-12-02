@@ -310,7 +310,18 @@ pub fn disable_thread_calls(base: usize) -> bool {
     }
 }
 
-/// Search folders for guest DLLs: the main executable's folder.
+/// Search folders for guest DLLs: the main executable's folder, then
+/// `HEMATITE_DLL_PATH` (colon-separated), then mingw-w64's runtime folder
+/// when installed (open-source Windows builds of libraries such as vkd3d,
+/// which Hematite can use for parts of Windows it doesn't implement itself).
 pub fn default_search_dirs(exe: &Path) -> Vec<PathBuf> {
-    exe.parent().map(|p| vec![p.to_path_buf()]).unwrap_or_default()
+    let mut dirs: Vec<PathBuf> = exe.parent().map(|p| vec![p.to_path_buf()]).unwrap_or_default();
+    if let Some(extra) = std::env::var_os("HEMATITE_DLL_PATH") {
+        dirs.extend(std::env::split_paths(&extra));
+    }
+    let mingw = Path::new("/usr/x86_64-w64-mingw32/sys-root/mingw/bin");
+    if mingw.is_dir() {
+        dirs.push(mingw.to_path_buf());
+    }
+    dirs
 }

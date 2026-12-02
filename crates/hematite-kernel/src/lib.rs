@@ -193,6 +193,7 @@ pub fn resolve(dll: &str, name: &str) -> Option<ExportAddr> {
         "egl" => gles::resolve_egl(name),
         "dxgi" => graphics::resolve(name),
         "d3d11" => d3d11::resolve(name),
+        f if f.starts_with("d3dcompiler") => d3d11::compiler::resolve(name),
         "xaudio" => audio::resolve(name),
         "ws2_32" | "wsock32" => net::resolve(name),
         "iphlpapi" => iphlp::resolve(name),

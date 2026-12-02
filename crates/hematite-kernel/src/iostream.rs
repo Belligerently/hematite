@@ -479,6 +479,15 @@ unsafe extern "win64" fn ctype_narrow_range(
     ctype_widen_range(0, first, last, dest)
 }
 
+/// The "C" classification bits of `c` (0 outside 0..=255).
+pub(crate) fn classify(c: i32) -> u16 {
+    if (0..256).contains(&c) {
+        CTYPE_TABLE[c as usize]
+    } else {
+        0
+    }
+}
+
 fn is_space(c: i32) -> bool {
     (0..256).contains(&c) && CTYPE_TABLE[c as usize] & SPACE != 0
 }

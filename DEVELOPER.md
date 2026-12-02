@@ -84,7 +84,8 @@ them through Hematite:
 | `net/system.exe` | `GetAdaptersAddresses` (loopback found, IPv6 filter) and `GetBestInterfaceEx`; SIDs, `GetSecurityInfo`/`SetEntriesInAclW`/`SetSecurityInfo` as RetroArch uses them; the free-threaded marshaler |
 | `net/net.exe` | Winsock over loopback: TCP and UDP, non-blocking I/O, `WSAPoll`/`select`, options, name resolution, errors, IPv6 |
 | `audio/audio.exe` | XAudio2: engine and voices, buffer callbacks, resampling 44.1 to 48 kHz, voice state (run silently with `HEMATITE_AUDIO=off`) |
-| `d3d11/d3d11.exe` | Direct3D 11 on Vulkan (needs `HEMATITE_D3D11=1` and a Vulkan GPU, otherwise it skips): device and context, format support, a render target cleared and read back through a staging texture, initial data, texture copies |
+| `d3d11/d3d11.exe` | Direct3D 11 on Vulkan (needs `HEMATITE_D3D11=1` and a Vulkan 1.3 GPU, otherwise it skips): clears and readback, copies, then real draws through a composition swap chain with shaders compiled from HLSL: a triangle, a dynamic indexed quad, a textured quad with a sampler and constant buffer; pixels checked |
+| `d3d11/window.exe` | A demo for looking at: a textured quad moving in a window for 3 s, presented with vsync |
 | `dll/main.exe` | Guest DLLs: imported functions and data, ordinals, forwarders, `DllMain`, thread attach, `LoadLibrary`/`GetProcAddress`, C++ exceptions thrown from a DLL |
 
 Test programs print `ok`/`FAIL` lines and end with `all checks passed`. Run
@@ -142,7 +143,7 @@ Most work on Hematite is implementing functions titles import. The loop is:
    | Keyboard mapping, gamepads (evdev), XInput | `keys.rs`, `gamepad.rs`, `input.rs` |
    | GL ES and EGL on the host (for ANGLE), generated wrappers | `gles.rs`, `gles_gen.rs` (`tools/gen_gles.py`) |
    | DXGI factory (no adapters yet) | `graphics.rs` |
-   | Direct3D 11 on Vulkan: device, context, textures, views | `d3d11.rs`, `vk.rs` (Vulkan), `unk.rs` (classic COM objects) |
+   | Direct3D 11 on Vulkan: device and resources, context and draws, DXGI, DXBC → SPIR-V, HLSL via vkd3d | `d3d11/` (`mod.rs`, `context.rs`, `dxgi.rs`, `dxbc.rs`, `spirv.rs`, `compiler.rs`), `vk.rs`, `unk.rs` (classic COM objects) |
    | XAudio2: voices, mixer thread, PulseAudio/PipeWire output | `audio.rs` |
    | Winsock (`ws2_32`) on Linux sockets | `net.rs` |
    | Network adapters (`iphlpapi`) | `iphlp.rs` |
@@ -190,11 +191,14 @@ a plausible success value and leave a comment explaining why.
 
 | Variable | Effect |
 |---|---|
+| (CLI) `hematite run <title> -- args` | Pass arguments to the title |
 | `HEMATITE_FORCE_RELOCATE=1` | Load the image away from its preferred base, to exercise relocation |
 | `HEMATITE_TRACE_SEH=1` | Trace exception dispatch and unwinding frame by frame |
 | `HEMATITE_TRACE_WINRT=1` | Log WinRT activations, `QueryInterface` calls, `RunAsync` and async completions |
 | `HEMATITE_DEVICE_FAMILY=Windows.Desktop` | Tell the title it runs on a Windows PC (default: Xbox); `run --desktop` and the title settings set it |
-| `HEMATITE_D3D11=1` | Let `D3D11CreateDevice` succeed on Vulkan (experimental: no swap chains yet) |
+| `HEMATITE_D3D11=1` | Turn on Direct3D 11 on Vulkan (experimental; needs a Vulkan 1.3 GPU) |
+| `HEMATITE_DUMP_SHADERS=1` | Write each D3D11 shader's DXBC and translated SPIR-V to `hematite-shader-N.{dxbc,spv}` |
+| `HEMATITE_DLL_PATH=dir:dir` | More folders to search for guest DLLs (after the title's folder; mingw-w64's runtime folder is searched last) |
 | `HEMATITE_AUDIO=off` | Mix audio silently (no audio server needed); `run --mute` sets it |
 | `HEMATITE_SCREENSHOT=frame.ppm` | Save a GL title's frame 3 s after its first (`HEMATITE_SCREENSHOT_MS` to change), and print the frame rate |
 | `HEMATITE_INPUT="2500:Down,3000:click=600;330"` | Play input after the window opens (ms): key names, `move=x;y`, `click=x;y`, `wheel=n` (DIPs) |

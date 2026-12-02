@@ -64,7 +64,9 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
 }
 
 fn note() {
-    crate::com::note_once("DXGI lists no adapters and has no swap chains yet".into());
+    if !crate::d3d11::enabled() {
+        crate::com::note_once("DXGI lists no adapters: Direct3D 11 is off (HEMATITE_D3D11=1 turns it on)".into());
+    }
 }
 
 // ------------------------------------------------------------------ DXGI factory
@@ -93,23 +95,23 @@ fn factory_vtable() -> *const usize {
             p(f_enum_adapters as *const () as usize),
             p(f_make_window_association as *const () as usize),
             p(f_get_window_association as *const () as usize),
-            p(f_unsupported3 as *const () as usize), // CreateSwapChain
+            p(crate::d3d11::dxgi::create_swap_chain as *const () as usize),
             p(f_unsupported2 as *const () as usize), // CreateSoftwareAdapter
             // IDXGIFactory1
             p(f_enum_adapters as *const () as usize), // EnumAdapters1
             p(f_true as *const () as usize),          // IsCurrent
             // IDXGIFactory2
-            p(f_false as *const () as usize),        // IsWindowedStereoEnabled
-            p(f_unsupported6 as *const () as usize), // CreateSwapChainForHwnd
-            p(f_unsupported5 as *const () as usize), // CreateSwapChainForCoreWindow
-            p(f_not_impl2 as *const () as usize),    // GetSharedResourceAdapterLuid
-            p(f_not_impl3 as *const () as usize),    // RegisterStereoStatusWindow
-            p(f_not_impl2 as *const () as usize),    // RegisterStereoStatusEvent
-            p(f_void1 as *const () as usize),        // UnregisterStereoStatus
-            p(f_not_impl3 as *const () as usize),    // RegisterOcclusionStatusWindow
-            p(f_not_impl2 as *const () as usize),    // RegisterOcclusionStatusEvent
-            p(f_void1 as *const () as usize),        // UnregisterOcclusionStatus
-            p(f_unsupported4 as *const () as usize), // CreateSwapChainForComposition
+            p(f_false as *const () as usize), // IsWindowedStereoEnabled
+            p(crate::d3d11::dxgi::create_for_hwnd as *const () as usize),
+            p(crate::d3d11::dxgi::create_for_core_window as *const () as usize),
+            p(f_not_impl2 as *const () as usize), // GetSharedResourceAdapterLuid
+            p(f_not_impl3 as *const () as usize), // RegisterStereoStatusWindow
+            p(f_not_impl2 as *const () as usize), // RegisterStereoStatusEvent
+            p(f_void1 as *const () as usize),     // UnregisterStereoStatus
+            p(f_not_impl3 as *const () as usize), // RegisterOcclusionStatusWindow
+            p(f_not_impl2 as *const () as usize), // RegisterOcclusionStatusEvent
+            p(f_void1 as *const () as usize),     // UnregisterOcclusionStatus
+            p(crate::d3d11::dxgi::create_for_composition as *const () as usize),
         ]
     })
     .as_ptr()
@@ -160,12 +162,10 @@ unsafe extern "win64" fn f_get_parent(_this: usize, _riid: usize, out: *mut usiz
     E_NOINTERFACE
 }
 
-/// `EnumAdapters[1](index, &adapter)`: there are no adapters.
-unsafe extern "win64" fn f_enum_adapters(_this: usize, _index: u32, out: *mut usize) -> i32 {
-    if !out.is_null() {
-        *out = 0;
-    }
-    DXGI_ERROR_NOT_FOUND
+/// `EnumAdapters[1](index, &adapter)`: the Vulkan GPU when Direct3D 11 is
+/// available, else none.
+unsafe extern "win64" fn f_enum_adapters(_this: usize, index: u32, out: *mut usize) -> i32 {
+    crate::d3d11::dxgi::enum_adapter(index, out as *mut u64)
 }
 
 unsafe extern "win64" fn f_make_window_association(_this: usize, _hwnd: usize, _flags: u32) -> i32 {
@@ -213,12 +213,13 @@ macro_rules! unsupported {
 }
 
 unsupported!(f_unsupported2, a; out);
-unsupported!(f_unsupported3, a, b; out);
-unsupported!(f_unsupported4, a, b, c; out);
-unsupported!(f_unsupported5, a, b, c, d; out);
-unsupported!(f_unsupported6, a, b, c, d, e; out);
 
 /// `CreateDXGIFactory[1](riid, &factory)`: a factory with no adapters.
+/// A new factory answering `riid` (for `GetParent`).
+pub(crate) unsafe fn create_factory(riid: *const u8, out: *mut usize) -> i32 {
+    create_dxgi_factory(riid, out)
+}
+
 unsafe extern "win64" fn create_dxgi_factory(riid: *const u8, out: *mut usize) -> i32 {
     note();
     if out.is_null() {

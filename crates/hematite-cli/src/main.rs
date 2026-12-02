@@ -14,7 +14,7 @@ hematite - Linux-native Xbox One runtime (pre-alpha)
 
 USAGE:
     hematite inspect <exe | dll | .appx/.msix | unpacked package dir>
-    hematite run     [--desktop] [--mute] <exe | .appx/.msix | unpacked package dir>
+    hematite run     [--desktop] [--mute] <exe | .appx/.msix | unpacked package dir> [-- args...]
     hematite --version
 
 Packages (.appx, .msix and bundles) and unpacked package directories are
@@ -46,13 +46,20 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.as_slice() {
         [cmd, path] if cmd == "inspect" => inspect(Path::new(path)),
-        [cmd, rest @ ..] if cmd == "run" && !rest.is_empty() => match run_options(rest) {
-            Ok(path) => run(Path::new(path)),
-            Err(e) => {
-                eprintln!("hematite: {e}\n\n{USAGE}");
-                return ExitCode::from(2);
+        [cmd, rest @ ..] if cmd == "run" && !rest.is_empty() && rest[0] != "--" => {
+            // Arguments after `--` go to the title.
+            let (opts, title_args) = match rest.iter().position(|a| a == "--") {
+                Some(i) => (&rest[..i], &rest[i + 1..]),
+                None => (rest, &[][..]),
+            };
+            match run_options(opts) {
+                Ok(path) => run(Path::new(path), title_args),
+                Err(e) => {
+                    eprintln!("hematite: {e}\n\n{USAGE}");
+                    return ExitCode::from(2);
+                }
             }
-        },
+        }
         [flag] if flag == "--version" || flag == "-V" => {
             println!("hematite {VERSION}");
             return ExitCode::SUCCESS;
@@ -157,7 +164,7 @@ fn inspect(path: &Path) -> Res<u8> {
     Ok(0)
 }
 
-fn run(path: &Path) -> Res<u8> {
+fn run(path: &Path, title_args: &[String]) -> Res<u8> {
     let title = hematite_package::open(path)?;
     let exe = hematite_package::prepare_for_run(&title)?;
     hematite_kernel::set_package(
@@ -170,7 +177,9 @@ fn run(path: &Path) -> Res<u8> {
     if pe.is_dll() {
         return Err("cannot run a DLL directly".into());
     }
-    hematite_kernel::set_args(vec![guest_path(&exe)]);
+    let mut argv = vec![guest_path(&exe)];
+    argv.extend(title_args.iter().cloned());
+    hematite_kernel::set_args(argv);
     hematite_kernel::enable_guest_dlls(&exe);
     let image = hematite_loader::load(&pe, &resolve)?;
     eprintln!(

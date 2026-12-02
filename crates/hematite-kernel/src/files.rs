@@ -42,6 +42,7 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
         };
     }
     table!(
+        GetFileInformationByHandle,
         CreateFileA,
         CreateFileW,
         CreateFile2,
@@ -881,6 +882,36 @@ extern "win64" fn UnmapViewOfFile(addr: usize) -> BOOL {
 pub(crate) fn raw_fd(h: Handle) -> Option<i32> {
     use std::os::fd::AsRawFd;
     file_of(h).map(|f| f.file.lock().unwrap_or_else(|e| e.into_inner()).as_raw_fd())
+}
+
+/// `GetFileInformationByHandle(h, BY_HANDLE_FILE_INFORMATION*)` (52 bytes:
+/// attributes, three FILETIMEs, volume serial, size high/low, link count,
+/// file index high/low).
+unsafe extern "win64" fn GetFileInformationByHandle(h: Handle, out: *mut u8) -> BOOL {
+    use std::os::unix::fs::MetadataExt;
+    let meta = if let Some(fd) = handles::std_fd_of(h) {
+        let f = std::mem::ManuallyDrop::new(<File as std::os::fd::FromRawFd>::from_raw_fd(fd));
+        f.metadata().ok()
+    } else {
+        file_of(h).and_then(|f| f.file.lock().ok()?.metadata().ok())
+    };
+    let (Some(m), false) = (meta, out.is_null()) else {
+        set_error(ERROR_INVALID_HANDLE);
+        return FALSE;
+    };
+    let w = |off: usize, v: u32| (out.add(off) as *mut u32).write_unaligned(v);
+    let t = |off: usize, v: u64| (out.add(off) as *mut u64).write_unaligned(v);
+    w(0, attributes_of(&m, ""));
+    t(4, filetime(m.created()));
+    t(12, filetime(m.accessed()));
+    t(20, filetime(m.modified()));
+    w(28, m.dev() as u32);
+    w(32, (m.len() >> 32) as u32);
+    w(36, m.len() as u32);
+    w(40, m.nlink() as u32);
+    w(44, (m.ino() >> 32) as u32);
+    w(48, m.ino() as u32);
+    TRUE
 }
 
 #[cfg(test)]

@@ -515,17 +515,33 @@ GL ES instead; those two names belong to the host like system DLLs.
 and swap chains report `DXGI_ERROR_UNSUPPORTED`: what Windows says without
 a usable GPU. Titles handle that and carry on.
 
-**Direct3D 11 on Vulkan (first steps, `d3d11.rs`).** With
-`HEMATITE_D3D11=1`, `D3D11CreateDevice` returns a feature level 11_0 device
-on the host's Vulkan GPU (`vk.rs`, through `ash`; a discrete GPU is
-preferred). It's opt-in because there are no swap chains yet: a title that
-gets a device stops falling back to its other renderers and has nowhere to
-present. What works: 2D textures (GPU images; staging textures are
-host-visible buffers), initial data, render-target views,
-`ClearRenderTargetView`, `CopyResource` and `Map`. The objects are classic
-COM (`unk.rs`: one vtable through the whole inheritance chain); every other
-method is a named trap. GPU work is submitted and waited for call by call,
-which is simple and slow; batching comes with draws.
+**Direct3D 11 on Vulkan (`d3d11/`, `vk.rs`).** Opt-in for now
+(`HEMATITE_D3D11=1`), on a Vulkan 1.3 GPU with `VK_KHR_push_descriptor`.
+
+- *Device and resources (`d3d11/mod.rs`):* buffers, 2D textures (mips,
+  arrays, cubes, block-compressed formats), render-target, depth-stencil
+  and shader-resource views, blend/depth/rasterizer/sampler states, input
+  layouts, vertex and pixel shaders.
+- *Shaders (`dxbc.rs`, `spirv.rs`):* Shader Model 4/5 bytecode is
+  translated to SPIR-V when it's created. Every register is four 32-bit
+  lanes kept as floats and bitcast for integer instructions; control flow
+  maps onto SPIR-V's structured constructs. Resources get fixed bindings in
+  one push-descriptor set. Geometry, tessellation and compute shaders
+  aren't translated yet.
+- *Context (`context.rs`):* draws are recorded into one Vulkan command
+  buffer inside a dynamic-rendering pass for the bound targets; pipelines
+  are built on first use per shader/layout/target/blend combination, with
+  everything else dynamic state. D3D's upward clip-space Y becomes a
+  negative-height viewport. Every image stays in `GENERAL` layout with full
+  barriers between non-draw operations; `Map` for reading and `Present`
+  submit and wait. `Map(WRITE_DISCARD)` renames the buffer.
+- *DXGI (`dxgi.rs`):* one adapter (the GPU) with one output, `IDXGIDevice`,
+  and swap chains for `CoreWindow`, a window Hematite opens (HWND), or
+  composition (off screen). `Present` blits the back buffer into a Vulkan
+  swapchain on the window (Wayland or Xlib surface).
+- *HLSL (`compiler.rs`):* `D3DCompile` forwards to vkd3d's
+  `libvkd3d-utils-1.dll` when mingw-w64's vkd3d is installed; guest DLLs
+  are also searched for in mingw-w64's runtime folder.
 
 `HEMATITE_SCREENSHOT=frame.ppm` saves the frame a GL title presents three
 seconds (or `HEMATITE_SCREENSHOT_MS`) after its first one, read back from

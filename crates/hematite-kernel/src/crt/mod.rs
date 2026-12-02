@@ -262,6 +262,11 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
         _fullpath,
         _get_narrow_winmain_command_line,
         _lseek,
+        _fstat64,
+        _fstat64i32,
+        _isatty,
+        _isctype,
+        bsearch,
         _lseeki64,
         _open_osfhandle,
         _get_osfhandle,
@@ -1780,4 +1785,91 @@ unsafe extern "win64" fn _wfsopen(path: *const u16, mode: *const u16, _share: i3
 }
 unsafe extern "win64" fn _fsopen(path: *const c_char, mode: *const c_char, _share: i32) -> usize {
     fopen(path, mode)
+}
+
+// ------------------------------------------------------------------ fstat, isatty, _isctype, bsearch
+
+/// `_fstat64(fd, struct _stat64*)`: dev, ino (16-bit), mode, nlink, uid,
+/// gid at 0..14, rdev at 16, then 64-bit size and three 64-bit times.
+unsafe fn fstat_into(fd: i32, out: *mut u8, wide_times: bool) -> i32 {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+    let f = std::mem::ManuallyDrop::new(<std::fs::File as std::os::fd::FromRawFd>::from_raw_fd(fd));
+    let m = match f.metadata() {
+        Ok(m) => m,
+        Err(_) => {
+            set_errno(9); // EBADF
+            return -1;
+        }
+    };
+    let ft = m.file_type();
+    let mut mode: u16 = if ft.is_dir() {
+        0x4000
+    } else if ft.is_file() {
+        0x8000
+    } else if ft.is_fifo() {
+        0x1000
+    } else {
+        0x2000 // _S_IFCHR: terminals, devices
+    };
+    // The owner's permissions as _S_IREAD (0x100), _S_IWRITE (0x80),
+    // _S_IEXEC (0x40).
+    mode |= ((m.permissions().mode() >> 6) & 7) as u16 * 0x40;
+    let r = |off: usize, v: u64, n: usize| std::ptr::copy_nonoverlapping(v.to_le_bytes().as_ptr(), out.add(off), n);
+    std::ptr::write_bytes(out, 0, if wide_times { 56 } else { 48 });
+    r(0, m.dev(), 4);
+    r(4, m.ino(), 2);
+    r(6, mode as u64, 2);
+    r(8, m.nlink(), 2);
+    r(16, m.rdev(), 4);
+    if wide_times {
+        r(24, m.size(), 8);
+        r(32, m.atime() as u64, 8);
+        r(40, m.mtime() as u64, 8);
+        r(48, m.ctime() as u64, 8);
+    } else {
+        // _stat64i32: 32-bit size, 64-bit times
+        r(20, m.size(), 4);
+        r(24, m.atime() as u64, 8);
+        r(32, m.mtime() as u64, 8);
+        r(40, m.ctime() as u64, 8);
+    }
+    0
+}
+
+unsafe extern "win64" fn _fstat64(fd: i32, out: *mut u8) -> i32 {
+    fstat_into(fd, out, true)
+}
+
+unsafe extern "win64" fn _fstat64i32(fd: i32, out: *mut u8) -> i32 {
+    fstat_into(fd, out, false)
+}
+
+extern "win64" fn _isatty(fd: i32) -> i32 {
+    extern "C" {
+        fn isatty(fd: i32) -> i32;
+    }
+    unsafe { isatty(fd) }
+}
+
+/// `_isctype(c, mask)` in the "C" locale (`_UPPER` 1, `_LOWER` 2, `_DIGIT`
+/// 4, `_SPACE` 8, `_PUNCT` 0x10, `_CONTROL` 0x20, `_BLANK` 0x40, `_HEX`
+/// 0x80, `_ALPHA` 0x103).
+extern "win64" fn _isctype(c: i32, mask: i32) -> i32 {
+    crate::iostream::classify(c) as i32 & mask
+}
+
+/// `bsearch(key, base, n, size, compare)` with a guest comparator.
+unsafe extern "win64" fn bsearch(key: *const u8, base: *const u8, n: usize, size: usize, cmp: usize) -> *const u8 {
+    let cmp: unsafe extern "win64" fn(*const u8, *const u8) -> i32 = std::mem::transmute(cmp);
+    let (mut lo, mut hi) = (0usize, n);
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let p = base.add(mid * size);
+        match cmp(key, p) {
+            0 => return p,
+            c if c < 0 => hi = mid,
+            _ => lo = mid + 1,
+        }
+    }
+    std::ptr::null()
 }

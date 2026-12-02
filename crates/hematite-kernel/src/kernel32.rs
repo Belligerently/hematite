@@ -49,6 +49,7 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
         WriteConsoleA,
         WriteConsoleW,
         ExitProcess,
+        TerminateProcess,
         GetLastError,
         SetLastError,
         GetCurrentProcess,
@@ -346,4 +347,14 @@ extern "win64" fn VirtualFree(addr: *mut c_void, size: usize, kind: u32) -> BOOL
         set_error(ERROR_INVALID_PARAMETER);
         FALSE
     }
+}
+
+/// Only the current process can be ended.
+extern "win64" fn TerminateProcess(h: Handle, code: u32) -> BOOL {
+    if h == handles::CURRENT_PROCESS {
+        crate::crt::stdio::flush_all();
+        std::process::exit(code as i32)
+    }
+    set_error(5); // ERROR_ACCESS_DENIED
+    FALSE
 }

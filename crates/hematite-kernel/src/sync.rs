@@ -172,7 +172,7 @@ unsafe extern "win64" fn WaitForMultipleObjectsEx(n: u32, hs: *const Handle, all
 
 // ------------------------------------------------------------------ events, mutexes, semaphores
 
-fn new_event(manual: bool, initial: bool) -> Handle {
+pub(crate) fn new_event(manual: bool, initial: bool) -> Handle {
     handles::insert(Object::Event {
         manual_reset: manual,
         signaled: initial,

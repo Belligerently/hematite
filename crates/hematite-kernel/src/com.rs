@@ -301,6 +301,7 @@ pub(crate) fn trap(what: String) -> usize {
     let info = Box::leak(Box::new((info.as_ptr() as usize, info.len())));
     let mut code = vec![0x48, 0xb9];
     code.extend_from_slice(&(info as *const _ as u64).to_le_bytes());
+    code.extend_from_slice(&[0x48, 0x8b, 0x14, 0x24]); // mov rdx, [rsp]: the caller
     code.extend_from_slice(&[0x48, 0xb8]);
     code.extend_from_slice(&(unimplemented_method as *const () as u64).to_le_bytes());
     code.extend_from_slice(&[0xff, 0xe0]);
@@ -330,10 +331,14 @@ pub(crate) fn trap(what: String) -> usize {
     at
 }
 
-unsafe extern "win64" fn unimplemented_method(info: *const (usize, usize)) -> ! {
+unsafe extern "win64" fn unimplemented_method(info: *const (usize, usize), caller: usize) -> ! {
     let (p, n) = *info;
     let what = std::str::from_utf8_unchecked(std::slice::from_raw_parts(p as *const u8, n));
-    eprintln!("hematite: guest called unimplemented WinRT method {what}");
+    let at = match hematite_loader::module_containing(caller) {
+        Some(m) => format!(" (called from image+{:#x})", caller - m.base),
+        None => String::new(),
+    };
+    eprintln!("hematite: guest called unimplemented WinRT method {what}{at}");
     crate::crt::stdio::flush_all();
     std::process::exit(70)
 }

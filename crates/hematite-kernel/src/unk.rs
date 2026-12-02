@@ -17,6 +17,8 @@ pub(crate) struct UnkClass {
     /// The interfaces this object answers to (all share its vtable).
     iids: Vec<Guid>,
     vtable: Vec<usize>,
+    /// Other interfaces, as separate objects (`this`, iid → new reference).
+    extra: Option<unsafe fn(u64, &Guid) -> Option<u64>>,
 }
 
 impl UnkClass {
@@ -30,7 +32,18 @@ impl UnkClass {
         for (method, imp) in methods {
             vtable.push(imp.unwrap_or_else(|| crate::com::trap(format!("{name}.{method}"))));
         }
-        UnkClass { name, iids, vtable }
+        UnkClass {
+            name,
+            iids,
+            vtable,
+            extra: None,
+        }
+    }
+
+    /// Answer `QueryInterface` for more interfaces through `f`.
+    pub(crate) fn with_extra(mut self, f: unsafe fn(u64, &Guid) -> Option<u64>) -> UnkClass {
+        self.extra = Some(f);
+        self
     }
 }
 
@@ -59,6 +72,11 @@ pub(crate) unsafe fn data<'a, T: 'static>(this: u64) -> &'a T {
         .unwrap_or_else(|| panic!("{}: unexpected object data", obj.class.name))
 }
 
+/// The object's data, if it is a `T`.
+pub(crate) unsafe fn try_data<'a, T: 'static>(this: u64) -> Option<&'a T> {
+    (*(this as *const Unk)).data.downcast_ref::<T>()
+}
+
 /// Whether `p` is one of our objects of `class`.
 pub(crate) unsafe fn is(p: u64, class: &'static UnkClass) -> bool {
     p != 0 && std::ptr::eq((*(p as *const Unk)).class, class)
@@ -73,6 +91,9 @@ unsafe extern "win64" fn query_interface(this: u64, iid: *const u8, out: *mut u6
     if g == IID_IUNKNOWN || obj.class.iids.contains(&g) {
         add_ref(this);
         *out = this;
+        S_OK
+    } else if let Some(p) = obj.class.extra.and_then(|f| f(this, &g)) {
+        *out = p;
         S_OK
     } else {
         crate::com::note_once(format!(
