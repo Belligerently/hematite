@@ -188,3 +188,45 @@ fn guest_dlls_load_link_and_initialize() {
         );
     }
 }
+
+/// The MSVC-ABI test needs Clang and lld-link on top of mingw (for its import
+/// libraries); skipped with a note when they're missing.
+fn build_msvc_eh() -> Option<PathBuf> {
+    static BUILT: OnceLock<Option<PathBuf>> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            build_titles()?;
+            let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/homebrew/msvc-eh");
+            let ok = Command::new("make")
+                .arg("-C")
+                .arg(&dir)
+                .arg("all")
+                .output()
+                .is_ok_and(|o| o.status.success());
+            if !ok {
+                eprintln!("skipping: could not build the MSVC-ABI test (are clang and lld installed?)");
+                return None;
+            }
+            Some(dir.join("build/msvc-eh.exe"))
+        })
+        .clone()
+}
+
+#[test]
+fn msvc_cpp_exceptions() {
+    let Some(exe) = build_msvc_eh() else { return };
+    for force in ["0", "1"] {
+        let out = hematite()
+            .arg("run")
+            .arg(&exe)
+            .env("HEMATITE_FORCE_RELOCATE", force)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.contains("all checks passed"),
+            "force={force}\n{stdout}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}

@@ -61,16 +61,16 @@ shows exactly what each title needs and what's still missing.
 |---|---|
 | Loading and running Windows x64 programs | ✅ Working |
 | Threads, synchronization, files, memory mapping | ✅ Working |
-| C runtime, structured and GCC C++ exceptions | ✅ Working |
+| C runtime, structured exceptions, GCC and MSVC-ABI C++ exceptions | ✅ Working |
 | `.appx` / `.msix` packages, desktop app | ✅ Working |
 | WinRT core, C++/CX runtime | 🚧 In progress |
-| MSVC C++ exceptions, C++ standard library | ⏳ Next |
+| MSVC 2019 exception tables (FH4), C++ standard library | ⏳ Next |
 | UWP app model (windows), Direct3D 11 → Vulkan | ⏳ Planned |
 | Audio, controllers | ⏳ Planned |
 | Retail games | 🔬 Research |
 
 Real-world progress is tracked per title. RetroArch's UWP build currently
-gets through C++/CX startup, with 311 of its 463 imports linked: 228 to
+gets through C++/CX startup, with 318 of its 463 imports linked: 235 to
 Hematite and 83 to the ANGLE DLLs it ships (see
 [docs/compatibility/retroarch-uwp.md](docs/compatibility/retroarch-uwp.md)).
 

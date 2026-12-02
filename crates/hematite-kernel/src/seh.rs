@@ -23,8 +23,7 @@
 //! that dispatch's original exception context instead (see [`Walker`]).
 //!
 //! Not implemented yet: hardware exceptions (access violations etc. arrive as
-//! Linux signals), epilogue detection for asynchronous exceptions, collided
-//! and nested unwinds.
+//! Linux signals) and epilogue detection for asynchronous exceptions.
 
 #![allow(non_snake_case, clippy::missing_safety_doc)]
 
@@ -144,17 +143,21 @@ pub struct DispatcherContext {
 
 type Handler = unsafe extern "win64" fn(*mut ExceptionRecord, u64, *mut Context, *mut DispatcherContext) -> u32;
 
-const EXCEPTION_NONCONTINUABLE: u32 = 0x1;
-const EXCEPTION_UNWINDING: u32 = 0x2;
-const EXCEPTION_EXIT_UNWIND: u32 = 0x4;
-const EXCEPTION_TARGET_UNWIND: u32 = 0x20;
+pub(crate) const EXCEPTION_NONCONTINUABLE: u32 = 0x1;
+pub(crate) const EXCEPTION_UNWINDING: u32 = 0x2;
+pub(crate) const EXCEPTION_EXIT_UNWIND: u32 = 0x4;
+pub(crate) const EXCEPTION_TARGET_UNWIND: u32 = 0x20;
+/// An unwind whose record carries a callback (`info[0]`) to run once the
+/// target frame is reached, before resuming at the address it returns. MSVC
+/// C++ uses it to run catch blocks while the thrown object is still alive.
+pub(crate) const STATUS_UNWIND_CONSOLIDATE: u32 = 0x8000_0029;
 
 const UNW_FLAG_EHANDLER: u32 = 1;
 const UNW_FLAG_UHANDLER: u32 = 2;
 const UNW_FLAG_CHAININFO: u8 = 4;
 
 const DISPOSITION_CONTINUE_EXECUTION: u32 = 0;
-const DISPOSITION_CONTINUE_SEARCH: u32 = 1;
+pub(crate) const DISPOSITION_CONTINUE_SEARCH: u32 = 1;
 
 const EXCEPTION_CONTINUE_EXECUTION: i32 = -1;
 
@@ -395,6 +398,12 @@ pub(crate) fn print_backtrace(ctx: Context) {
     }
 }
 capturing_thunk!(hematite_RtlUnwindEx => rtl_unwind_ex);
+capturing_thunk!(hematite_CxxThrowException => crate::cxx::throw_exception);
+
+/// Address of the `_CxxThrowException` export.
+pub(crate) fn cxx_throw_export() -> usize {
+    hematite_CxxThrowException as *const () as usize
+}
 
 // ------------------------------------------------------------------ function tables
 
@@ -645,6 +654,11 @@ fn push_resume(ctx: &Context) {
     RESUME_POINTS.with(|d| d.borrow_mut().push(*ctx));
 }
 
+/// The innermost resume point: the raise point of the active dispatch.
+pub(crate) fn innermost_resume() -> Option<Context> {
+    RESUME_POINTS.with(|d| d.borrow().last().copied())
+}
+
 fn pop_resume() {
     RESUME_POINTS.with(|d| {
         d.borrow_mut().pop();
@@ -700,11 +714,21 @@ impl Walker {
         if self.steps > 100_000 {
             return None;
         }
-        // Reached host code: continue from the innermost active dispatch's raise point.
+        // Reached host code: continue from the innermost active dispatch's
+        // raise point. Only hop outward (to a higher stack address): a resume
+        // point deeper than here belongs to frames this walk already passed,
+        // and none above means the walk reached the thread's entry.
         if !is_guest(self.ctx.rip) {
-            let i = self.next_dispatch?;
-            self.ctx = RESUME_POINTS.with(|d| d.borrow()[i]);
-            self.next_dispatch = i.checked_sub(1);
+            let here = self.ctx.rsp();
+            loop {
+                let i = self.next_dispatch?;
+                let c = RESUME_POINTS.with(|d| d.borrow().get(i).copied())?;
+                self.next_dispatch = i.checked_sub(1);
+                if c.rsp() > here {
+                    self.ctx = c;
+                    break;
+                }
+            }
             if !is_guest(self.ctx.rip) {
                 return None;
             }
@@ -771,7 +795,7 @@ unsafe extern "win64" fn raise_exception(code: u32, flags: u32, nargs: u32, args
 }
 
 /// Search phase: find a handler for `rec` raised at `ctx`.
-fn dispatch(rec: &mut ExceptionRecord, ctx: &mut Context) -> ! {
+pub(crate) fn dispatch(rec: &mut ExceptionRecord, ctx: &mut Context) -> ! {
     let mut ptrs = ExceptionPointers {
         record: rec,
         context: ctx,
@@ -950,8 +974,18 @@ pub(crate) fn unwind_to(
         if is_target {
             // The target frame's context, as possibly adjusted by its handler.
             let mut ctx = frame.ctx;
-            ctx.gpr[RAX] = retval;
-            ctx.rip = target_ip;
+            if rec.code == STATUS_UNWIND_CONSOLIDATE && rec.nparams >= 1 && rec.info[0] != 0 {
+                // Run the callback (a catch block) on top of the current
+                // stack; walks from inside it continue at the target frame,
+                // like Windows' consolidation frame.
+                push_resume(&ctx);
+                let callback: unsafe extern "win64" fn(*mut ExceptionRecord) -> u64 =
+                    unsafe { std::mem::transmute(rec.info[0]) };
+                ctx.rip = unsafe { callback(rec) };
+            } else {
+                ctx.gpr[RAX] = retval;
+                ctx.rip = target_ip;
+            }
             resume(&ctx);
         }
     }

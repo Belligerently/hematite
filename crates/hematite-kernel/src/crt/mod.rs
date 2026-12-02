@@ -26,7 +26,7 @@ use crate::ExportAddr;
 
 // ------------------------------------------------------------------ libc
 
-mod libc {
+pub(crate) mod libc {
     use std::ffi::{c_char, c_int, c_long, c_void};
     extern "C" {
         pub fn malloc(n: usize) -> *mut c_void;
@@ -73,6 +73,9 @@ mod libc {
 // ------------------------------------------------------------------ export table
 
 pub fn resolve(name: &str) -> Option<ExportAddr> {
+    if let Some(a) = crate::cxx::resolve(name) {
+        return Some(a);
+    }
     macro_rules! table {
         ($($f:ident),* $(,)?) => {
             match name {
@@ -334,7 +337,7 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
         "_iob" => Some(stdio::iob_base()),
         "abort" => Some(crate::seh::abort_export()),
         "__C_specific_handler" => Some(crate::seh::c_specific_handler as *const () as usize),
-        "_setjmp" => Some(hematite_crt_setjmp as *const () as usize),
+        "_setjmp" | "__intrinsic_setjmp" => Some(hematite_crt_setjmp as *const () as usize),
         "longjmp" => Some(hematite_crt_longjmp as *const () as usize),
         "strftime" => Some(time::crt_strftime as *const () as usize),
         "localtime" => Some(time::_localtime64 as *const () as usize),

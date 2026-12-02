@@ -20,9 +20,10 @@ distributed by the libretro project. Hematite never redistributes it.
 | After the startup-gap pass | 204 / 463 (44%) | `vccorlib140_app!Platform::Details::InitializeData`: CRT startup completes and RetroArch's own C++/CX entry point runs |
 | After HSTRING, WinRT basics and `std::mutex` | 228 / 463 (49%) | `vccorlib140_app!Platform::Details::Heap::Allocate`: the allocator behind C++/CX `ref new` |
 | After guest DLL loading | 311 / 463 (67%) | Same. The shipped ANGLE DLLs (`libEGL`, `libGLESv2`) now load, link to the main image and run their `DllMain`. Their own imports are mostly D3D11/DXGI (140 missing in `libGLESv2`), which only matter once they're called. |
+| After MSVC C++ exceptions (FH3) | 318 / 463 (69%) | Same; only `__CxxFrameHandler4` is left in vcruntime. |
 
 Next: the C++/CX object runtime (`Heap::Allocate`, activation, ref counting),
-then MSVC C++ exceptions.
+then `__CxxFrameHandler4`.
 
 ## What's missing, by area
 
@@ -35,7 +36,7 @@ then MSVC C++ exceptions.
 | WinRT core (`api-ms-win-core-winrt*`, COM) | 15 → 1 | Done: `HSTRING` functions, `RoInitialize`, error reporting, `CoTaskMem*`. Left: `CoCreateFreeThreadedMarshaler`. |
 | Kernel (`api-ms-win-core-*`) | ~~30~~ 1 | Done: SList, condition variables, `InitOnceBegin/Complete`, `Find*File`, the `*FromApp` file functions, file mapping, time conversion, memory status. Left: `CoCreateFreeThreadedMarshaler` (WinRT). |
 | C runtime (`api-ms-win-crt-*`) | ~~25~~ 0 | Done: `strtok`, `*_s` variants, `strftime`/`mktime`/`localtime`, `sscanf`, `_lseek`, `wcstombs`/`mbstowcs`, `rand`... |
-| `VCRUNTIME140(_1)_APP` | 8 | MSVC C++ exceptions: `_CxxThrowException`, `__CxxFrameHandler4`, `__std_exception_copy/destroy`, `__current_exception*`, `_purecall`, `__intrinsic_setjmp`. |
+| `VCRUNTIME140(_1)_APP` | ~~8~~ 1 | Done: `_CxxThrowException`, `__std_exception_copy/destroy`, `__current_exception*`, `_purecall`, `__intrinsic_setjmp`. Left: `__CxxFrameHandler4`, the compressed table format of MSVC 2019+ (`__CxxFrameHandler3` is done). |
 | Graphics | 6 | `d3d11`, `dxgi`, `d3d12` (device creation), `D3DCompiler_47`. |
 | Audio / input | 3 | `XAudio2_9`, `XInputUap`. |
 

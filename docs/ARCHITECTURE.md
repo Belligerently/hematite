@@ -223,7 +223,7 @@ tables:
 
 - `__C_specific_handler` for C `__try`;
 - `__gxx_personality_seh0` for GCC C++;
-- `__CxxFrameHandler*` for MSVC C++ (not yet).
+- `__CxxFrameHandler3` for MSVC-ABI C++ (`cxx.rs`, see below).
 
 Hematite implements the OS side:
 
@@ -250,11 +250,52 @@ Hematite implements the OS side:
   frame: its unwind handler raises a fresh exception to run the cleanup.
   Resume points belonging to abandoned host frames are dropped whenever
   execution jumps back into guest code.
+- **Hops only go outward.** A walk that reaches host code continues from
+  the innermost resume point *above* it on the stack. Resume points deeper
+  than the current position belong to frames the walk has already passed,
+  and none above means the walk reached the thread's entry.
+- **Consolidated unwinds:** an unwind whose record is
+  `STATUS_UNWIND_CONSOLIDATE` calls the callback in its first parameter once
+  it reaches the target frame, then resumes at the address the callback
+  returns. While the callback runs, walks from inside it continue at the
+  target frame, like Windows' consolidation frame.
 - **No handler:** the `SetUnhandledExceptionFilter` filter runs, then the
   process exits with the exception code (Windows semantics).
 - **Debugging:** `HEMATITE_TRACE_SEH=1` traces every frame visited, and a
   guest `abort()` prints a backtrace with image-relative addresses (for
   `addr2line`).
+
+### MSVC C++ exceptions (`cxx.rs`)
+
+Code built for the Microsoft C++ ABI (MSVC, or Clang targeting
+`x86_64-pc-windows-msvc`) throws through `_CxxThrowException` and catches
+through `__CxxFrameHandler3`:
+
+- **Throw** raises SEH exception `0xE06D7363` carrying the object, its
+  `ThrowInfo` (destructor, and the list of types it can be caught as) and
+  the thrower's image base. `throw;` re-raises the exception being handled.
+- **Tables.** Each function's `FuncInfo` has an IP-to-state map, an unwind
+  map (each state's parent and cleanup funclet) and try blocks with their
+  handlers. Catch blocks and cleanups are separate funclets with their own
+  `.pdata` entries; they receive the parent function's frame in RDX.
+- **Search:** find the state at the frame's PC, then the first handler of
+  an enclosing try block whose type matches one of the thrown object's
+  catchable types (by type descriptor name, with reference, const and
+  by-reference-only rules).
+- **Catch:** a consolidated unwind to the catching frame runs destructors in
+  the frames in between and in the try block. Its callback builds the catch
+  parameter (by reference, bitwise, or with the copy constructor, adjusting
+  for base classes), runs the catch funclet on top of the current stack,
+  where the thrown object (in the thrower's frame) is still intact,
+  destroys the object and resumes at the address the funclet returns.
+- **While a catch block runs,** the parent frame's "unwind help" slot holds
+  the state enclosing the try, so an exception escaping the catch isn't
+  matched against the same try again. An exception leaving a catch funclet
+  destroys the object it was handling, unless it's that same object
+  rethrown or an enclosing catch still uses it.
+
+`__CxxFrameHandler4` (MSVC 2019's compressed tables) isn't implemented yet:
+Clang can't produce it, so it has no test program yet.
 
 `ExitThread` (and `_endthreadex`) leave guest code from any depth through a
 small trampoline (`hematite_guest_call`) that saved the host registers when
@@ -302,8 +343,8 @@ title runs, it can do anything your user account can.
 
 ## Known gaps
 
-- No MSVC C++ exception support yet (`__CxxFrameHandler3/4`), and no
-  hardware exceptions: an access violation is a Linux `SIGSEGV`, not an SEH
+- No `__CxxFrameHandler4` yet (MSVC 2019+ builds), and no hardware
+  exceptions: an access violation is a Linux `SIGSEGV`, not an SEH
   exception, so titles can't catch their own crashes yet.
 - SEH epilogue detection is missing, which only matters for asynchronous
   exceptions. `longjmp` doesn't run unwind handlers.

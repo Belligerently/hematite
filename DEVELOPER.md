@@ -19,13 +19,15 @@ for the clean-room policy and how pull requests work.
 ## Setup
 
 You need x86-64 Linux, a recent stable Rust toolchain with rustfmt and
-clippy, and mingw-w64 (C and C++) plus `zip` for the Windows test programs.
+clippy, and mingw-w64 (C and C++), Clang, lld and `zip` for the Windows test
+programs. Clang and lld build the Microsoft-ABI test against mingw's import
+libraries; no Microsoft SDK is involved.
 
 ```sh
 # Fedora
-sudo dnf install cargo rust rustfmt clippy mingw64-gcc mingw64-gcc-c++ zip
+sudo dnf install cargo rust rustfmt clippy mingw64-gcc mingw64-gcc-c++ clang lld zip
 # Debian / Ubuntu
-sudo apt install cargo rustc rustfmt rust-clippy gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 zip
+sudo apt install cargo rustc rustfmt rust-clippy gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 clang lld zip
 ```
 
 ## Building and running
@@ -74,6 +76,7 @@ them through Hematite:
 | `crt/sys.exe` | Startup-time kernel/CRT: condition variables, InitOnce, SLists, FindFirstFile, file mappings, time, sscanf, strtok, strftime |
 | `eh/eh.exe` | C++ exceptions through Windows SEH: unwinding, destructors, rethrow, threads |
 | `eh/unhandled.exe` | Unhandled exceptions reach the filter and set the exit code |
+| `msvc-eh/msvc-eh.exe` | C++ exceptions through the Microsoft ABI (built with Clang + lld-link): base-class matching, catch by value/reference/pointer, rethrow, throwing from and inside catch blocks, object lifetimes, threads |
 | `dll/main.exe` | Guest DLLs: imported functions and data, ordinals, forwarders, `DllMain`, thread attach, `LoadLibrary`/`GetProcAddress`, C++ exceptions thrown from a DLL |
 
 Test programs print `ok`/`FAIL` lines and end with `all checks passed`. Run

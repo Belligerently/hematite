@@ -11,6 +11,7 @@
 //! unimplemented import the first time the guest calls it.
 
 pub mod crt;
+mod cxx;
 mod files;
 mod handles;
 mod kernel32;

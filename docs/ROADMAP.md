@@ -55,6 +55,9 @@ public APIs. Supporting it also builds most of what retail games need.
   - `__C_specific_handler` scope tables;
   - unhandled-exception and vectored handlers;
   - nested ("collided") unwinds, so GCC C++ exceptions with destructors work;
+  - MSVC-ABI C++ exceptions (`_CxxThrowException`, `__CxxFrameHandler3`):
+    type matching with base classes, catch by value/reference/pointer,
+    rethrow, exceptions thrown from catch blocks, consolidated unwinds;
   - `abort()` prints a guest backtrace.
 - **Packages:** `.appx`/`.msix`, bundles, unpacked folders, manifest
   metadata and tile artwork.
@@ -85,11 +88,13 @@ is available.
    `HSTRING` (`WindowsCreateString` and friends), `RoInitialize`, `RoGetActivationFactory`, error reporting, `CoTaskMem*`,
    `IInspectable`/COM basics, then the C++/CX runtime exports
    (`vccorlib140_app`, 34 for RetroArch).
-2. **MSVC C++ exceptions.** Windows SEH itself is done. MSVC's C++ layer on
-   top of it is next:
-   - `_CxxThrowException`, `__CxxFrameHandler3`/`4` and their compressed FH4
-     tables, RTTI type matching;
-   - `__std_exception_copy`/`destroy`, `_purecall`.
+2. **MSVC C++ exceptions.** Done: `_CxxThrowException`,
+   `__CxxFrameHandler3` with type matching, and the vcruntime helpers
+   (`__std_exception_copy`/`destroy`, `__current_exception`, `type_info`
+   comparison, `_purecall`), tested with Clang-built programs. Left:
+   `__CxxFrameHandler4`, the compressed table format MSVC 2019+ emits by
+   default (RetroArch uses it). No open compiler emits FH4, so it'll be
+   checked against RetroArch itself.
 
    Hardware exceptions (access violations, divide by zero) delivered from
    Linux signals into SEH come with it.
