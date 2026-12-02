@@ -106,7 +106,7 @@ fn unimplemented_import_is_reported_by_name() {
 fn c_runtime_stand_ins_pass() {
     let Some(_) = build_titles() else { return };
     let build = crt_dir().join("build");
-    for exe in ["crt.exe", "crt-msvcrt.exe"] {
+    for exe in ["crt.exe", "crt-msvcrt.exe", "sys.exe"] {
         let out = hematite()
             .arg("run")
             .arg(build.join(exe))

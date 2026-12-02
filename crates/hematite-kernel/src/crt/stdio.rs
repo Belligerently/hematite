@@ -227,6 +227,11 @@ pub fn with_stream<R>(fp: usize, default: R, f: impl FnOnce(&mut Stream) -> R) -
 /// Windows paths -> host paths: backslashes become slashes and a drive
 /// letter is dropped. (Real path virtualisation comes with the file system layer.)
 pub fn host_path(raw: &str) -> String {
+    // Extended-length (`\\?\C:\...`) and device (`\\.\`) prefixes.
+    let raw = raw
+        .strip_prefix(r"\\?\")
+        .or_else(|| raw.strip_prefix(r"\\.\"))
+        .unwrap_or(raw);
     let mut s = raw.replace('\\', "/");
     if s.len() >= 2 && s.as_bytes()[1] == b':' {
         s = s[2..].to_string();
@@ -254,20 +259,23 @@ pub fn open(path: &str, mode: &str) -> usize {
         }
     }
     match o.open(host_path(path)) {
-        Ok(f) => {
-            let block = Box::leak(vec![0u8; FILE_SIZE].into_boxed_slice()).as_mut_ptr() as usize;
-            stream(0); // make sure the registry exists
-            registry()
-                .as_mut()
-                .unwrap()
-                .insert(block, Arc::new(Mutex::new(Stream::new(Backing::File(f)))));
-            block
-        }
+        Ok(f) => from_file(f),
         Err(e) => {
             set_errno(e.raw_os_error().unwrap_or(2));
             0
         }
     }
+}
+
+/// Wrap an open host file in a new guest `FILE*`.
+pub fn from_file(f: File) -> usize {
+    let block = Box::leak(vec![0u8; FILE_SIZE].into_boxed_slice()).as_mut_ptr() as usize;
+    stream(0); // make sure the registry exists
+    registry()
+        .as_mut()
+        .unwrap()
+        .insert(block, Arc::new(Mutex::new(Stream::new(Backing::File(f)))));
+    block
 }
 
 pub fn close(fp: usize) -> bool {

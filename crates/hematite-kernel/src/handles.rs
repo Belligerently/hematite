@@ -57,6 +57,14 @@ pub enum Object {
         max: i32,
     },
     File(Arc<crate::files::OpenFile>),
+    /// FindFirstFile results still to hand out.
+    Find(crate::files::FindState),
+    /// CreateFileMapping: a host fd (dup'd file or memfd) and its size.
+    Mapping {
+        fd: i32,
+        size: u64,
+        writable: bool,
+    },
 }
 
 impl Object {
@@ -66,7 +74,7 @@ impl Object {
             Object::Thread { done, .. } => *done,
             Object::Mutex { owner, .. } => *owner == 0 || *owner == tid,
             Object::Semaphore { count, .. } => *count > 0,
-            Object::File(_) => true,
+            Object::File(_) | Object::Find(_) | Object::Mapping { .. } => true,
         }
     }
 
@@ -140,7 +148,13 @@ pub fn close(h: Handle) -> bool {
             true
         }
         Some(_) => {
-            t.objects.remove(&h);
+            if let Some(Entry {
+                obj: Object::Mapping { fd, .. },
+                ..
+            }) = t.objects.remove(&h)
+            {
+                unsafe { crate::sys::close(fd) };
+            }
             true
         }
         None => false,
@@ -266,6 +280,27 @@ pub fn crit_enter(addr: usize, try_only: bool) -> bool {
         }
         s = cs.cv.wait(s).unwrap_or_else(|e| e.into_inner());
     }
+}
+
+/// Fully release a critical section held by this thread; returns the
+/// recursion count to restore later with [`crit_reenter`].
+pub fn crit_release_all(addr: usize) -> u32 {
+    let cs = crit(addr);
+    let mut s = cs.state.lock().unwrap_or_else(|e| e.into_inner());
+    let n = s.1;
+    s.0 = 0;
+    s.1 = 0;
+    drop(s);
+    cs.cv.notify_one();
+    n
+}
+
+/// Re-acquire a critical section with the given recursion count.
+pub fn crit_reenter(addr: usize, count: u32) {
+    crit_enter(addr, false);
+    let cs = crit(addr);
+    let mut s = cs.state.lock().unwrap_or_else(|e| e.into_inner());
+    s.1 = count.max(1);
 }
 
 pub fn crit_leave(addr: usize) {

@@ -8,7 +8,9 @@
 #![allow(non_snake_case, non_upper_case_globals, clippy::missing_safety_doc)]
 
 pub mod format;
+mod scanf;
 pub mod stdio;
+mod time;
 mod variadic;
 
 use std::cell::Cell;
@@ -17,6 +19,7 @@ use std::ffi::{c_char, c_void, CString};
 use std::sync::{Mutex, OnceLock};
 
 use format::Args;
+use time::{_gmtime64, _gmtime64_s, _localtime32, _localtime64, _localtime64_s, _mkgmtime64, _mktime64};
 use variadic::variadic;
 
 use crate::ExportAddr;
@@ -234,6 +237,39 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
         strerror,
         getenv,
         qsort,
+        strtok,
+        strtok_s,
+        strcpy_s,
+        strncpy_s,
+        strcat_s,
+        wcscpy_s,
+        wcscat_s,
+        _wcsdup,
+        isgraph,
+        iscntrl,
+        _itoa_s,
+        _itoa,
+        mbstowcs,
+        wcstombs,
+        _callnewh,
+        _fpclass,
+        rand,
+        srand,
+        _wfullpath,
+        _fullpath,
+        _get_narrow_winmain_command_line,
+        _lseek,
+        _lseeki64,
+        _open_osfhandle,
+        _get_osfhandle,
+        _chsize,
+        _chsize_s,
+        _fdopen,
+        _wfsopen,
+        _fsopen,
+        __stdio_common_vsprintf_s,
+        __stdio_common_vsscanf,
+        vsscanf,
         // memory
         malloc,
         calloc,
@@ -280,6 +316,13 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
         // time
         time,
         _time64,
+        _localtime64,
+        _localtime32,
+        _localtime64_s,
+        _gmtime64,
+        _gmtime64_s,
+        _mktime64,
+        _mkgmtime64,
         _time32,
         clock,
     );
@@ -293,6 +336,12 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
         "__C_specific_handler" => Some(crate::seh::c_specific_handler as *const () as usize),
         "_setjmp" => Some(hematite_crt_setjmp as *const () as usize),
         "longjmp" => Some(hematite_crt_longjmp as *const () as usize),
+        "strftime" => Some(time::crt_strftime as *const () as usize),
+        "localtime" => Some(time::_localtime64 as *const () as usize),
+        "gmtime" => Some(time::_gmtime64 as *const () as usize),
+        "mktime" => Some(time::_mktime64 as *const () as usize),
+        "sscanf" => Some(hematite_crt_sscanf as *const () as usize),
+        "sscanf_s" => Some(hematite_crt_sscanf_s as *const () as usize),
         "printf" => Some(printf_thunk as *const () as usize),
         "fprintf" => Some(fprintf_thunk as *const () as usize),
         "sprintf" => Some(sprintf_thunk as *const () as usize),
@@ -1297,4 +1346,429 @@ std::arch::global_asm!(
 extern "C" {
     fn hematite_crt_setjmp();
     fn hematite_crt_longjmp();
+}
+
+// ------------------------------------------------------------------ scanf
+
+unsafe fn input_bytes<'a>(buf: *const u8, len: usize) -> &'a [u8] {
+    if len == usize::MAX {
+        std::ffi::CStr::from_ptr(buf.cast()).to_bytes()
+    } else {
+        // Stop at a NUL inside the given length too.
+        let s = std::slice::from_raw_parts(buf, len);
+        &s[..s.iter().position(|&b| b == 0).unwrap_or(len)]
+    }
+}
+
+/// UCRT: `int __stdio_common_vsscanf(u64 options, buf, buflen, fmt, locale, va_list)`.
+unsafe extern "win64" fn __stdio_common_vsscanf(
+    opts: u64,
+    buf: *const u8,
+    len: usize,
+    fmt: *const c_char,
+    _locale: usize,
+    va: *const u64,
+) -> i32 {
+    const SECURECRT: u64 = 1;
+    scanf::scan(input_bytes(buf, len), fmt, &mut Args::new(va), opts & SECURECRT != 0)
+}
+
+unsafe extern "win64" fn vsscanf(buf: *const u8, fmt: *const c_char, va: *const u64) -> i32 {
+    scanf::scan(input_bytes(buf, usize::MAX), fmt, &mut Args::new(va), false)
+}
+
+unsafe extern "win64" fn sscanf_impl(a: *const u64) -> i32 {
+    let mut args = Args::new(a);
+    let buf = args.next_slot() as *const u8;
+    let fmt = args.next_slot() as *const c_char;
+    scanf::scan(input_bytes(buf, usize::MAX), fmt, &mut args, false)
+}
+unsafe extern "win64" fn sscanf_s_impl(a: *const u64) -> i32 {
+    let mut args = Args::new(a);
+    let buf = args.next_slot() as *const u8;
+    let fmt = args.next_slot() as *const c_char;
+    scanf::scan(input_bytes(buf, usize::MAX), fmt, &mut args, true)
+}
+variadic!(hematite_crt_sscanf => sscanf_impl);
+variadic!(hematite_crt_sscanf_s => sscanf_s_impl);
+
+/// UCRT `__stdio_common_vsprintf_s`: like snprintf, but truncation is an
+/// error that empties the buffer.
+unsafe extern "win64" fn __stdio_common_vsprintf_s(
+    _opts: u64,
+    buf: *mut u8,
+    n: usize,
+    fmt: *const c_char,
+    _locale: usize,
+    va: *const u64,
+) -> i32 {
+    let bytes = format::format(fmt, &mut Args::new(va));
+    if buf.is_null() || n == 0 {
+        set_errno(22);
+        return -1;
+    }
+    if bytes.len() >= n {
+        *buf = 0;
+        set_errno(34); // ERANGE
+        return -1;
+    }
+    std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf, bytes.len());
+    *buf.add(bytes.len()) = 0;
+    bytes.len() as i32
+}
+
+// ------------------------------------------------------------------ more strings
+
+thread_local! {
+    static STRTOK_NEXT: Cell<*mut c_char> = const { Cell::new(std::ptr::null_mut()) };
+}
+
+unsafe fn tokenize(s: *mut c_char, delim: *const c_char, state: &mut *mut c_char) -> *mut c_char {
+    let mut p = if s.is_null() { *state } else { s };
+    if p.is_null() {
+        return std::ptr::null_mut();
+    }
+    p = p.add(libc::strspn(p, delim));
+    if *p == 0 {
+        *state = std::ptr::null_mut();
+        return std::ptr::null_mut();
+    }
+    let end = p.add(libc::strcspn(p, delim));
+    if *end == 0 {
+        *state = std::ptr::null_mut();
+    } else {
+        *end = 0;
+        *state = end.add(1);
+    }
+    p
+}
+
+/// strtok keeps its position per thread, like the Microsoft CRT.
+unsafe extern "win64" fn strtok(s: *mut c_char, delim: *const c_char) -> *mut c_char {
+    let mut state = STRTOK_NEXT.with(|c| c.get());
+    let r = tokenize(s, delim, &mut state);
+    STRTOK_NEXT.with(|c| c.set(state));
+    r
+}
+unsafe extern "win64" fn strtok_s(s: *mut c_char, delim: *const c_char, ctx: *mut *mut c_char) -> *mut c_char {
+    tokenize(s, delim, &mut *ctx)
+}
+
+const EINVAL: i32 = 22;
+const ERANGE: i32 = 34;
+
+/// Shared `*_s` copy: `dst` holds `cap` elements; `src` already measured.
+unsafe fn copy_s<T: Copy + Default>(dst: *mut T, cap: usize, src: &[T], at: usize) -> i32 {
+    if dst.is_null() || cap == 0 {
+        return EINVAL;
+    }
+    if at + src.len() >= cap {
+        *dst = T::default();
+        return ERANGE;
+    }
+    std::ptr::copy_nonoverlapping(src.as_ptr(), dst.add(at), src.len());
+    *dst.add(at + src.len()) = T::default();
+    0
+}
+
+unsafe fn wide_slice<'a>(p: *const u16) -> &'a [u16] {
+    std::slice::from_raw_parts(p, wcslen(p))
+}
+
+unsafe extern "win64" fn strcpy_s(dst: *mut u8, cap: usize, src: *const c_char) -> i32 {
+    if src.is_null() {
+        return EINVAL;
+    }
+    copy_s(dst, cap, std::ffi::CStr::from_ptr(src).to_bytes(), 0)
+}
+unsafe extern "win64" fn strncpy_s(dst: *mut u8, cap: usize, src: *const c_char, count: usize) -> i32 {
+    if src.is_null() {
+        return EINVAL;
+    }
+    let s = std::ffi::CStr::from_ptr(src).to_bytes();
+    // _TRUNCATE (usize::MAX) copies as much as fits.
+    let s = if count == usize::MAX {
+        &s[..s.len().min(cap.saturating_sub(1))]
+    } else {
+        &s[..s.len().min(count)]
+    };
+    copy_s(dst, cap, s, 0)
+}
+unsafe extern "win64" fn strcat_s(dst: *mut u8, cap: usize, src: *const c_char) -> i32 {
+    if dst.is_null() || src.is_null() {
+        return EINVAL;
+    }
+    let at = libc::strnlen(dst.cast(), cap);
+    copy_s(dst, cap, std::ffi::CStr::from_ptr(src).to_bytes(), at)
+}
+unsafe extern "win64" fn wcscpy_s(dst: *mut u16, cap: usize, src: *const u16) -> i32 {
+    if src.is_null() {
+        return EINVAL;
+    }
+    copy_s(dst, cap, wide_slice(src), 0)
+}
+unsafe extern "win64" fn wcscat_s(dst: *mut u16, cap: usize, src: *const u16) -> i32 {
+    if dst.is_null() || src.is_null() {
+        return EINVAL;
+    }
+    let at = wcslen(dst).min(cap);
+    copy_s(dst, cap, wide_slice(src), at)
+}
+unsafe extern "win64" fn _wcsdup(s: *const u16) -> *mut u16 {
+    if s.is_null() {
+        return std::ptr::null_mut();
+    }
+    let n = wcslen(s) + 1;
+    let p = libc::malloc(n * 2) as *mut u16;
+    if !p.is_null() {
+        std::ptr::copy_nonoverlapping(s, p, n);
+    }
+    p
+}
+
+extern "win64" fn isgraph(c: i32) -> i32 {
+    i32::from((0x21..0x7f).contains(&c))
+}
+extern "win64" fn iscntrl(c: i32) -> i32 {
+    i32::from((0..0x20).contains(&c) || c == 0x7f)
+}
+
+fn itoa_text(value: i32, radix: u32) -> Option<String> {
+    if !(2..=36).contains(&radix) {
+        return None;
+    }
+    // Negative numbers are signed only in base 10 (MS behavior).
+    let (neg, mut v) = if radix == 10 && value < 0 {
+        (true, value.unsigned_abs())
+    } else {
+        (false, value as u32)
+    };
+    let mut digits = Vec::new();
+    loop {
+        digits.push(std::char::from_digit(v % radix, radix).unwrap_or('?'));
+        v /= radix;
+        if v == 0 {
+            break;
+        }
+    }
+    if neg {
+        digits.push('-');
+    }
+    Some(digits.into_iter().rev().collect())
+}
+unsafe extern "win64" fn _itoa_s(value: i32, buf: *mut u8, cap: usize, radix: i32) -> i32 {
+    match itoa_text(value, radix as u32) {
+        Some(t) => copy_s(buf, cap, t.as_bytes(), 0),
+        None => EINVAL,
+    }
+}
+unsafe extern "win64" fn _itoa(value: i32, buf: *mut u8, radix: i32) -> *mut u8 {
+    if let Some(t) = itoa_text(value, radix as u32) {
+        std::ptr::copy_nonoverlapping(t.as_ptr(), buf, t.len());
+        *buf.add(t.len()) = 0;
+    }
+    buf
+}
+
+/// In the default "C" locale each byte is one character.
+unsafe extern "win64" fn mbstowcs(dst: *mut u16, src: *const c_char, n: usize) -> usize {
+    let s = std::ffi::CStr::from_ptr(src).to_bytes();
+    if dst.is_null() {
+        return s.len();
+    }
+    let count = s.len().min(n);
+    for (i, &b) in s[..count].iter().enumerate() {
+        *dst.add(i) = b as u16;
+    }
+    if count < n {
+        *dst.add(count) = 0;
+    }
+    count
+}
+unsafe extern "win64" fn wcstombs(dst: *mut u8, src: *const u16, n: usize) -> usize {
+    let s = wide_slice(src);
+    if s.iter().any(|&c| c > 0xff) {
+        set_errno(42); // EILSEQ
+        return usize::MAX;
+    }
+    if dst.is_null() {
+        return s.len();
+    }
+    let count = s.len().min(n);
+    for (i, &c) in s[..count].iter().enumerate() {
+        *dst.add(i) = c as u8;
+    }
+    if count < n {
+        *dst.add(count) = 0;
+    }
+    count
+}
+
+/// No `new` handler is ever installed.
+extern "win64" fn _callnewh(_size: usize) -> i32 {
+    0
+}
+
+extern "win64" fn _fpclass(x: f64) -> i32 {
+    use std::num::FpCategory::*;
+    let neg = x.is_sign_negative();
+    match (x.classify(), neg) {
+        (Nan, _) => 0x0002,           // _FPCLASS_QNAN
+        (Infinite, true) => 0x0004,   // _FPCLASS_NINF
+        (Normal, true) => 0x0008,     // _FPCLASS_NN
+        (Subnormal, true) => 0x0010,  // _FPCLASS_ND
+        (Zero, true) => 0x0020,       // _FPCLASS_NZ
+        (Zero, false) => 0x0040,      // _FPCLASS_PZ
+        (Subnormal, false) => 0x0080, // _FPCLASS_PD
+        (Normal, false) => 0x0100,    // _FPCLASS_PN
+        (Infinite, false) => 0x0200,  // _FPCLASS_PINF
+    }
+}
+
+thread_local! {
+    static RAND_SEED: Cell<u32> = const { Cell::new(1) };
+}
+/// The Microsoft CRT's per-thread linear congruential generator.
+extern "win64" fn rand() -> i32 {
+    RAND_SEED.with(|s| {
+        let v = s.get().wrapping_mul(214_013).wrapping_add(2_531_011);
+        s.set(v);
+        ((v >> 16) & 0x7fff) as i32
+    })
+}
+extern "win64" fn srand(seed: u32) {
+    RAND_SEED.with(|s| s.set(seed));
+}
+
+/// Make a Windows-style absolute path from `rel` (relative to the host cwd, seen as `C:`).
+fn full_path(rel: &str) -> String {
+    let unified = rel.replace('/', "\\");
+    let absolute = if unified.len() >= 2 && unified.as_bytes()[1] == b':' {
+        unified
+    } else if unified.starts_with('\\') {
+        format!("C:{unified}")
+    } else {
+        let cwd = std::env::current_dir()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        format!("C:{}\\{unified}", cwd.replace('/', "\\"))
+    };
+    let (drive, rest) = absolute.split_at(2);
+    let mut parts: Vec<&str> = Vec::new();
+    for p in rest.split('\\') {
+        match p {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            p => parts.push(p),
+        }
+    }
+    format!("{drive}\\{}", parts.join("\\"))
+}
+unsafe extern "win64" fn _wfullpath(buf: *mut u16, rel: *const u16, cap: usize) -> *mut u16 {
+    let w: Vec<u16> = full_path(&stdio::wstr(rel)).encode_utf16().collect();
+    let (dst, cap) = if buf.is_null() {
+        (libc::malloc((w.len() + 1) * 2) as *mut u16, w.len() + 1)
+    } else {
+        (buf, cap)
+    };
+    if dst.is_null() || copy_s(dst, cap, &w, 0) != 0 {
+        return std::ptr::null_mut();
+    }
+    dst
+}
+unsafe extern "win64" fn _fullpath(buf: *mut u8, rel: *const c_char, cap: usize) -> *mut u8 {
+    let s = full_path(&stdio::cstr(rel));
+    let (dst, cap) = if buf.is_null() {
+        (libc::malloc(s.len() + 1) as *mut u8, s.len() + 1)
+    } else {
+        (buf, cap)
+    };
+    if dst.is_null() || copy_s(dst, cap, s.as_bytes(), 0) != 0 {
+        return std::ptr::null_mut();
+    }
+    dst
+}
+
+/// The command line after the program name, for WinMain's lpCmdLine.
+extern "win64" fn _get_narrow_winmain_command_line() -> *const u8 {
+    static LINE: OnceLock<Vec<u8>> = OnceLock::new();
+    LINE.get_or_init(|| {
+        let rest: Vec<&str> = args().iter().skip(1).map(String::as_str).collect();
+        let mut v = rest.join(" ").into_bytes();
+        v.push(0);
+        v
+    })
+    .as_ptr()
+}
+
+// ------------------------------------------------------------------ low-level file descriptors
+
+unsafe extern "win64" fn _lseek(fd: i32, off: i32, whence: i32) -> i32 {
+    let r = crate::sys::lseek(fd, off as i64, whence);
+    sync_errno();
+    if r > i32::MAX as i64 {
+        set_errno(EINVAL);
+        return -1;
+    }
+    r as i32
+}
+unsafe extern "win64" fn _lseeki64(fd: i32, off: i64, whence: i32) -> i64 {
+    let r = crate::sys::lseek(fd, off, whence);
+    sync_errno();
+    r
+}
+
+/// Give a Win32 file HANDLE a CRT file descriptor (a dup of its host fd).
+extern "win64" fn _open_osfhandle(h: usize, _flags: i32) -> i32 {
+    if let Some(fd) = crate::handles::std_fd_of(h) {
+        return fd;
+    }
+    match crate::files::raw_fd(h) {
+        Some(fd) => unsafe { crate::sys::dup(fd) },
+        None => {
+            set_errno(9); // EBADF
+            -1
+        }
+    }
+}
+/// Only the standard streams map back to handles.
+extern "win64" fn _get_osfhandle(fd: i32) -> isize {
+    match fd {
+        0 => crate::handles::std_handle(-10i32 as u32).unwrap_or(usize::MAX) as isize,
+        1 => crate::handles::std_handle(-11i32 as u32).unwrap_or(usize::MAX) as isize,
+        2 => crate::handles::std_handle(-12i32 as u32).unwrap_or(usize::MAX) as isize,
+        _ => {
+            set_errno(9);
+            -1
+        }
+    }
+}
+unsafe extern "win64" fn _chsize(fd: i32, size: i32) -> i32 {
+    let r = crate::sys::ftruncate(fd, size as i64);
+    sync_errno();
+    r
+}
+unsafe extern "win64" fn _chsize_s(fd: i32, size: i64) -> i32 {
+    if crate::sys::ftruncate(fd, size) == 0 {
+        0
+    } else {
+        *libc::__errno_location()
+    }
+}
+/// Wrap a CRT file descriptor in a FILE* (the stream owns the descriptor).
+unsafe extern "win64" fn _fdopen(fd: i32, _mode: *const c_char) -> usize {
+    use std::os::fd::FromRawFd;
+    if fd < 0 {
+        set_errno(9);
+        return 0;
+    }
+    stdio::from_file(std::fs::File::from_raw_fd(fd))
+}
+unsafe extern "win64" fn _wfsopen(path: *const u16, mode: *const u16, _share: i32) -> usize {
+    _wfopen(path, mode)
+}
+unsafe extern "win64" fn _fsopen(path: *const c_char, mode: *const c_char, _share: i32) -> usize {
+    fopen(path, mode)
 }

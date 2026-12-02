@@ -85,6 +85,18 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
         ReleaseSRWLockShared,
         TryAcquireSRWLockExclusive,
         InitOnceExecuteOnce,
+        InitOnceBeginInitialize,
+        InitOnceComplete,
+        InitializeConditionVariable,
+        SleepConditionVariableCS,
+        SleepConditionVariableSRW,
+        WakeConditionVariable,
+        WakeAllConditionVariable,
+        InitializeSListHead,
+        InterlockedPushEntrySList,
+        InterlockedPopEntrySList,
+        InterlockedFlushSList,
+        QueryDepthSList,
     )
 }
 
@@ -455,19 +467,200 @@ extern "win64" fn TryAcquireSRWLockExclusive(l: usize) -> u8 {
 }
 
 /// `InitOnceExecuteOnce(INIT_ONCE*, PINIT_ONCE_FN, param, context)`.
+// INIT_ONCE is one pointer-sized value. We store `context | INIT_DONE` once
+// initialization completes (contexts are at least 4-byte aligned, as on Windows).
+const INIT_DONE: usize = 2;
+const INIT_ONCE_CHECK_ONLY: u32 = 1;
+const INIT_ONCE_INIT_FAILED: u32 = 4;
+
+/// The lock serialising one INIT_ONCE's initializers (keyed off its address).
+fn once_lock(once: *mut usize) -> usize {
+    once as usize ^ 0x1
+}
+
+/// `InitOnceExecuteOnce(INIT_ONCE*, PINIT_ONCE_FN, param, context)`.
 unsafe extern "win64" fn InitOnceExecuteOnce(once: *mut usize, f: usize, param: usize, ctx: *mut usize) -> BOOL {
-    let key = once as usize;
-    handles::crit_enter(key ^ 0x1, false);
+    let lock = once_lock(once);
+    handles::crit_enter(lock, false);
     let mut ok = TRUE;
-    if *once == 0 {
+    if *once & INIT_DONE == 0 {
         let f: extern "win64" fn(*mut usize, usize, *mut usize) -> BOOL = std::mem::transmute(f);
-        ok = f(once, param, ctx);
+        let mut produced = 0usize;
+        ok = f(once, param, &mut produced);
         if ok != 0 {
-            *once = 1;
+            *once = (produced & !3) | INIT_DONE;
         }
     }
-    handles::crit_leave(key ^ 0x1);
+    if ok != 0 && !ctx.is_null() {
+        *ctx = *once & !3;
+    }
+    handles::crit_leave(lock);
     ok
+}
+
+/// `InitOnceBeginInitialize(INIT_ONCE*, flags, BOOL *pending, void **context)`.
+/// The first caller gets `pending = TRUE` and holds the once-lock until
+/// InitOnceComplete; later callers block until then.
+unsafe extern "win64" fn InitOnceBeginInitialize(
+    once: *mut usize,
+    flags: u32,
+    pending: *mut BOOL,
+    ctx: *mut usize,
+) -> BOOL {
+    let done = |once: *mut usize| *once & INIT_DONE != 0;
+    if flags & INIT_ONCE_CHECK_ONLY != 0 {
+        if !done(once) {
+            set_error(87);
+            return FALSE;
+        }
+    } else if !done(once) {
+        handles::crit_enter(once_lock(once), false);
+        if !done(once) {
+            *pending = TRUE;
+            return TRUE; // caller initializes, then calls InitOnceComplete
+        }
+        handles::crit_leave(once_lock(once));
+    }
+    *pending = FALSE;
+    if !ctx.is_null() {
+        *ctx = *once & !3;
+    }
+    TRUE
+}
+
+/// `InitOnceComplete(INIT_ONCE*, flags, context)`.
+unsafe extern "win64" fn InitOnceComplete(once: *mut usize, flags: u32, ctx: usize) -> BOOL {
+    if flags & INIT_ONCE_INIT_FAILED == 0 {
+        *once = (ctx & !3) | INIT_DONE;
+    }
+    handles::crit_leave(once_lock(once));
+    TRUE
+}
+
+// ------------------------------------------------------------------ condition variables
+
+/// Per-CONDITION_VARIABLE state, keyed by address. Waiters hold the
+/// generation lock from before releasing their critical section until they
+/// sleep, so a wake can't slip in between and be lost.
+struct CondVar {
+    generation: std::sync::Mutex<u64>,
+    cv: std::sync::Condvar,
+}
+
+static CONDVARS: std::sync::Mutex<Option<std::collections::HashMap<usize, std::sync::Arc<CondVar>>>> =
+    std::sync::Mutex::new(None);
+
+fn condvar(addr: usize) -> std::sync::Arc<CondVar> {
+    let mut g = CONDVARS.lock().unwrap_or_else(|e| e.into_inner());
+    g.get_or_insert_with(Default::default)
+        .entry(addr)
+        .or_insert_with(|| {
+            std::sync::Arc::new(CondVar {
+                generation: std::sync::Mutex::new(0),
+                cv: std::sync::Condvar::new(),
+            })
+        })
+        .clone()
+}
+
+const ERROR_TIMEOUT: u32 = 1460;
+
+/// Shared sleep: release `lock` (a critical section or SRW lock address), wait, re-acquire.
+fn condvar_sleep(cv_addr: usize, lock: usize, ms: u32) -> BOOL {
+    let cv = condvar(cv_addr);
+    let mut gen = cv.generation.lock().unwrap_or_else(|e| e.into_inner());
+    let start = *gen;
+    let depth = handles::crit_release_all(lock);
+    let mut timed_out = false;
+    if ms == u32::MAX {
+        while *gen == start {
+            gen = cv.cv.wait(gen).unwrap_or_else(|e| e.into_inner());
+        }
+    } else {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(ms as u64);
+        while *gen == start {
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                timed_out = true;
+                break;
+            }
+            gen = cv
+                .cv
+                .wait_timeout(gen, deadline - now)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+    }
+    drop(gen);
+    handles::crit_reenter(lock, depth);
+    if timed_out {
+        set_error(ERROR_TIMEOUT);
+        FALSE
+    } else {
+        TRUE
+    }
+}
+
+extern "win64" fn InitializeConditionVariable(cv: *mut usize) {
+    if !cv.is_null() {
+        unsafe { *cv = 0 };
+    }
+}
+extern "win64" fn SleepConditionVariableCS(cv: usize, cs: usize, ms: u32) -> BOOL {
+    condvar_sleep(cv, cs, ms)
+}
+extern "win64" fn SleepConditionVariableSRW(cv: usize, srw: usize, ms: u32, _flags: u32) -> BOOL {
+    condvar_sleep(cv, srw, ms)
+}
+extern "win64" fn WakeConditionVariable(cv: usize) {
+    let c = condvar(cv);
+    *c.generation.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+    c.cv.notify_one();
+}
+extern "win64" fn WakeAllConditionVariable(cv: usize) {
+    let c = condvar(cv);
+    *c.generation.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+    c.cv.notify_all();
+}
+
+// ------------------------------------------------------------------ interlocked singly linked lists
+
+// SLIST_HEADER is 16 bytes: we keep the first entry pointer in the low
+// 8 bytes and the depth in the high 8, guarded by one lock. SLIST_ENTRY
+// is a single `Next` pointer.
+static SLIST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+unsafe extern "win64" fn InitializeSListHead(head: *mut u64) {
+    *head = 0;
+    *head.add(1) = 0;
+}
+unsafe extern "win64" fn InterlockedPushEntrySList(head: *mut u64, entry: *mut u64) -> u64 {
+    let _g = SLIST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let old = *head;
+    *entry = old;
+    *head = entry as u64;
+    *head.add(1) += 1;
+    old
+}
+unsafe extern "win64" fn InterlockedPopEntrySList(head: *mut u64) -> u64 {
+    let _g = SLIST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let first = *head;
+    if first != 0 {
+        *head = *(first as *const u64);
+        *head.add(1) -= 1;
+    }
+    first
+}
+unsafe extern "win64" fn InterlockedFlushSList(head: *mut u64) -> u64 {
+    let _g = SLIST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let first = *head;
+    *head = 0;
+    *head.add(1) = 0;
+    first
+}
+unsafe extern "win64" fn QueryDepthSList(head: *mut u64) -> u16 {
+    let _g = SLIST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    *head.add(1) as u16
 }
 
 // ------------------------------------------------------------------ thread-local storage

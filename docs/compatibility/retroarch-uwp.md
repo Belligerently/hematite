@@ -14,9 +14,12 @@ distributed by the libretro project. Hematite never redistributes it.
 
 ## Status (Hematite 2026.12.2-dev, December 2026)
 
-- **Imports:** 149 / 463 implemented (32%).
-- **Run:** loads, runs CRT startup, and stops at its first call to a missing
-  function, `InitializeSListHead` (`api-ms-win-core-interlocked`).
+| Milestone | Imports | First stop |
+|---|---:|---|
+| First inspection | 149 / 463 (32%) | `InitializeSListHead`, during CRT startup |
+| After the startup-gap pass | 204 / 463 (44%) | `vccorlib140_app!Platform::Details::InitializeData`: CRT startup completes and RetroArch's own C++/CX entry point runs |
+
+The next wall is the C++/CX runtime and WinRT core (see below).
 
 ## What's missing, by area
 
@@ -27,8 +30,8 @@ distributed by the libretro project. Hematite never redistributes it.
 | `vccorlib140_app` (C++/CX runtime) | 34 | WinRT object model support for C++/CX code: ref counting, `Platform::String`, activation. |
 | `WS2_32` (sockets) | 25 | Maps closely onto Linux sockets (netplay, updater). |
 | WinRT core (`api-ms-win-core-winrt*`, COM) | 15 | `HSTRING` functions, `RoInitialize`, error reporting, `CoTaskMem*`. |
-| Kernel (`api-ms-win-core-*`) | ~30 | SList, condition variables, `InitOnceBegin/Complete`, `Find*File`, the `*FromApp` file functions, file mapping, time conversion, memory status. |
-| C runtime (`api-ms-win-crt-*`) | ~25 | `strtok`, `*_s` variants, `strftime`/`mktime`/`localtime`, `sscanf` (`__stdio_common_vsscanf`), `_lseek`, `wcstombs`/`mbstowcs`, `rand`... |
+| Kernel (`api-ms-win-core-*`) | ~~30~~ 1 | Done: SList, condition variables, `InitOnceBegin/Complete`, `Find*File`, the `*FromApp` file functions, file mapping, time conversion, memory status. Left: `CoCreateFreeThreadedMarshaler` (WinRT). |
+| C runtime (`api-ms-win-crt-*`) | ~~25~~ 0 | Done: `strtok`, `*_s` variants, `strftime`/`mktime`/`localtime`, `sscanf`, `_lseek`, `wcstombs`/`mbstowcs`, `rand`... |
 | `VCRUNTIME140(_1)_APP` | 8 | MSVC C++ exceptions: `_CxxThrowException`, `__CxxFrameHandler4`, `__std_exception_copy/destroy`, `__current_exception*`, `_purecall`, `__intrinsic_setjmp`. |
 | Graphics | 6 | `d3d11`, `dxgi`, `d3d12` (device creation), `D3DCompiler_47`. |
 | Audio / input | 3 | `XAudio2_9`, `XInputUap`. |

@@ -36,6 +36,10 @@ extern "C" {
     pub fn mmap(addr: *mut c_void, len: usize, prot: c_int, flags: c_int, fd: c_int, off: i64) -> *mut c_void;
     pub fn munmap(addr: *mut c_void, len: usize) -> c_int;
     pub fn mprotect(addr: *mut c_void, len: usize, prot: c_int) -> c_int;
+    pub fn dup(fd: c_int) -> c_int;
+    pub fn close(fd: c_int) -> c_int;
+    pub fn ftruncate(fd: c_int, len: i64) -> c_int;
+    pub fn lseek(fd: c_int, off: i64, whence: c_int) -> i64;
     pub fn malloc(size: usize) -> *mut c_void;
     pub fn calloc(n: usize, size: usize) -> *mut c_void;
     pub fn realloc(p: *mut c_void, size: usize) -> *mut c_void;
