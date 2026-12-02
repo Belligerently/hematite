@@ -44,7 +44,12 @@ fn main() {
         }
     };
     println!("cargo:rustc-env=HEMATITE_VERSION={full}");
+    // Binaries from the CI and release workflows can update themselves; ones
+    // built from source are updated with git.
+    let prebuilt = release || std::env::var("HEMATITE_PREBUILT").is_ok_and(|v| v == "1");
+    println!("cargo:rustc-env=HEMATITE_PREBUILT={}", if prebuilt { "1" } else { "0" });
     println!("cargo:rerun-if-env-changed=HEMATITE_RELEASE");
+    println!("cargo:rerun-if-env-changed=HEMATITE_PREBUILT");
     for p in [".git/HEAD", ".git/refs", ".git/packed-refs", ".git/index"] {
         println!("cargo:rerun-if-changed={}", root.join(p).display());
     }

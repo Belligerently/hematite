@@ -211,6 +211,7 @@ a plausible success value and leave a comment explaining why.
 | `HEMATITE_GUI_UPDATE=install\|progress` | With `HEMATITE_UPDATE_URL`: press *Update now*, then shoot when it's installed or partway through the download |
 | `HEMATITE_UPDATE_URL=url` | Check this URL (GitHub release JSON) for updates instead of the latest GitHub release |
 | `HEMATITE_RELEASE=1` | Build-time: stamp a plain release version |
+| `HEMATITE_PREBUILT=1` | Build-time: a CI build the app may update in place (release builds are too) |
 
 **Guest crashes.** A guest `abort()` prints a backtrace of image-relative
 addresses. Turn them into function names (when the title has symbols) with:
@@ -319,6 +320,16 @@ Hematite uses **date versions**, `YYYY.MM.N`:
    file and renames the files in the archive's top folder over the installed
    ones. Keep those asset names and the archive layout, or older versions
    can't update.
+
+**CI builds.** After lint and tests pass on a push to `main`, CI's `publish`
+job builds with `HEMATITE_PREBUILT=1` and replaces the files on the rolling
+`ci-latest` pre-release: `hematite-ci-linux-x86_64.tar.gz` and its
+`.sha256`. The release title carries the build's version
+(`Hematite CI build 2026.12.4-dev+abc1234`) and the notes list recent
+commits. The app's *Update from → CI builds* setting installs from there and
+treats any other commit as newer, unless it's for an older version than the
+running build. `HEMATITE_PREBUILT=1` marks a dev build as one the app may
+replace; builds from source are updated with git instead.
 3. Bump `Cargo.toml` to the **next** version (`2026.12.2`, or `2027.1.1` in a
    new month) and commit, so later builds read `2026.12.2-dev+…` rather than
    looking older than the release.

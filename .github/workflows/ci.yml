@@ -53,3 +53,60 @@ jobs:
           ./target/debug/hematite --version
           ./target/debug/hematite inspect tests/homebrew/hello/build-appx/HelloHomebrew.appx | tail -1
           ./target/debug/hematite run tests/homebrew/hello/build-appx/HelloHomebrew.appx
+
+  # Every passing push to main replaces the files on the rolling `ci-latest`
+  # pre-release, which the app's "CI builds" update channel installs from
+  # (crates/hematite-gui/src/update.rs). Same layout as release.yml's tarball.
+  publish:
+    name: Publish CI build
+    needs: [lint, test]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 30
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build release binaries
+        env:
+          HEMATITE_PREBUILT: "1"
+          RUSTFLAGS: ""
+        run: cargo build --release --locked -p hematite-cli -p hematite-gui
+      - name: Package
+        run: |
+          name=hematite-ci-linux-x86_64
+          mkdir -p "dist/$name"
+          cp target/release/hematite target/release/hematite-gui "dist/$name/"
+          strip "dist/$name/hematite" "dist/$name/hematite-gui"
+          cp LICENSE README.md CONTRIBUTING.md DEVELOPER.md "dist/$name/"
+          cp crates/hematite-gui/assets/fonts/Inter-OFL.txt "dist/$name/"
+          version=$("dist/$name/hematite" --version | awk '{print $2}')
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+          {
+            echo "The newest build of \`main\` that passed CI: commit [\`${GITHUB_SHA:0:7}\`](https://github.com/$GITHUB_REPOSITORY/commit/$GITHUB_SHA), built $(date -u '+%Y-%m-%d %H:%M UTC')."
+            echo "It is replaced by every push. For tested versions, use the latest release."
+            echo
+            echo "## Recent changes"
+            echo
+            git log -15 --format='- %s (%h)'
+          } > ci-notes.md
+          cat ci-notes.md
+      - name: Publish to the ci-latest pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git tag -f ci-latest "$GITHUB_SHA"
+          git push -f origin refs/tags/ci-latest
+          if ! gh release view ci-latest >/dev/null 2>&1; then
+            gh release create ci-latest --prerelease --latest=false --verify-tag \
+              --title "Hematite CI build $VERSION" --notes-file ci-notes.md
+          fi
+          gh release upload ci-latest --clobber \
+            dist/hematite-ci-linux-x86_64.tar.gz dist/hematite-ci-linux-x86_64.tar.gz.sha256
+          gh release edit ci-latest --prerelease --latest=false \
+            --title "Hematite CI build $VERSION" --notes-file ci-notes.md

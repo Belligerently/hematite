@@ -27,9 +27,16 @@ pub struct Asset {
     pub size: u64,
 }
 
+/// The rolling pre-release CI publishes each passing build of `main` to.
+pub const CI_TAG: &str = "ci-latest";
+
+pub use crate::settings::UpdateChannel as Channel;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Release {
-    /// Version without the leading `v`, e.g. `2026.12.3`.
+    pub channel: Channel,
+    /// Version without the leading `v`, e.g. `2026.12.3`, or a CI build's
+    /// `2026.12.4-dev+abc1234`.
     pub version: String,
     /// Release notes (Markdown), without the build table.
     pub notes: String,
@@ -108,7 +115,7 @@ impl Updater {
     }
 
     /// Look for a newer release than this build.
-    pub fn check(&mut self, ctx: &egui::Context, manual: bool) {
+    pub fn check(&mut self, ctx: &egui::Context, channel: Channel, manual: bool) {
         if self.busy() {
             return;
         }
@@ -118,8 +125,8 @@ impl Updater {
         let shared = self.shared.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let status = match latest_release() {
-                Ok(r) if is_newer(&r.version, crate::VERSION) => Status::Available(r),
+            let status = match latest_release(channel) {
+                Ok(r) if is_update(channel, &r.version, crate::VERSION) => Status::Available(r),
                 Ok(_) => Status::UpToDate,
                 Err(error) => Status::Failed { release: None, error },
             };
@@ -163,11 +170,13 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
-/// The latest published release, from the GitHub API, or from
+/// The newest release on `channel`, from the GitHub API, or from
 /// `HEMATITE_UPDATE_URL` (a URL serving the same JSON, for testing).
-fn latest_release() -> Result<Release, String> {
-    let url = std::env::var("HEMATITE_UPDATE_URL")
-        .unwrap_or_else(|_| format!("https://api.github.com/repos/{REPO}/releases/latest"));
+fn latest_release(channel: Channel) -> Result<Release, String> {
+    let url = std::env::var("HEMATITE_UPDATE_URL").unwrap_or_else(|_| match channel {
+        Channel::Releases => format!("https://api.github.com/repos/{REPO}/releases/latest"),
+        Channel::Ci => format!("https://api.github.com/repos/{REPO}/releases/tags/{CI_TAG}"),
+    });
     let mut resp = agent()
         .get(&url)
         .header("Accept", "application/vnd.github+json")
@@ -187,7 +196,25 @@ fn latest_release() -> Result<Release, String> {
 fn parse_release(json: &str, arch: &str) -> Result<Release, String> {
     let v: serde_json::Value = serde_json::from_str(json).map_err(|e| format!("Unexpected reply from GitHub: {e}"))?;
     let tag = v["tag_name"].as_str().ok_or("The release has no tag")?;
-    let version = tag.trim_start_matches('v').to_string();
+    // CI builds share one tag; the build's version is in the release title,
+    // "Hematite CI build 2026.12.4-dev+abc1234", and the files are named
+    // hematite-ci-linux-<arch>.tar.gz.
+    let channel = if tag == CI_TAG { Channel::Ci } else { Channel::Releases };
+    let (version, file_version) = match channel {
+        Channel::Releases => {
+            let v = tag.trim_start_matches('v').to_string();
+            (v.clone(), v)
+        }
+        Channel::Ci => (
+            v["name"]
+                .as_str()
+                .and_then(|n| n.rsplit(' ').next())
+                .filter(|n| parse_version(n).is_some())
+                .ok_or("The CI build has no version in its title")?
+                .to_string(),
+            "ci".to_string(),
+        ),
+    };
     let assets: Vec<Asset> = v["assets"]
         .as_array()
         .map(|a| {
@@ -202,7 +229,7 @@ fn parse_release(json: &str, arch: &str) -> Result<Release, String> {
                 .collect()
         })
         .unwrap_or_default();
-    let archive_name = format!("hematite-{version}-linux-{arch}.tar.gz");
+    let archive_name = format!("hematite-{file_version}-linux-{arch}.tar.gz");
     let find = |name: &str| assets.iter().find(|a| a.name == name).cloned();
     let body = v["body"].as_str().unwrap_or("").replace("\r\n", "\n");
     let notes = match body.find("\n## Build") {
@@ -210,6 +237,7 @@ fn parse_release(json: &str, arch: &str) -> Result<Release, String> {
         None => body.trim_end().to_string(),
     };
     Ok(Release {
+        channel,
         notes,
         page: v["html_url"]
             .as_str()
@@ -245,9 +273,42 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
     }
 }
 
+/// The commit a dev build was made from: `abc1234` from `2026.12.4-dev+abc1234.dirty`.
+fn commit(v: &str) -> Option<&str> {
+    let hash = v.split_once('+')?.1;
+    Some(hash.split('.').next().unwrap_or(hash))
+}
+
+/// Should the newest build on `channel` replace the running `current`?
+pub fn is_update(channel: Channel, latest: &str, current: &str) -> bool {
+    match channel {
+        Channel::Releases => is_newer(latest, current),
+        // CI builds come from main, in order: any other commit is newer
+        // unless it's for an older version than this build (a release made
+        // after it, or a build from before the version was bumped).
+        Channel::Ci => {
+            let (Some((l, _)), Some((c, c_rel))) = (parse_version(latest), parse_version(current)) else {
+                return false;
+            };
+            if commit(latest).is_some() && commit(latest) == commit(current) {
+                return false;
+            }
+            match l.cmp(&c) {
+                std::cmp::Ordering::Greater => true,
+                std::cmp::Ordering::Less => false,
+                std::cmp::Ordering::Equal => !c_rel,
+            }
+        }
+    }
+}
+
+/// Built by the project's CI or release workflow (`HEMATITE_PREBUILT=1`),
+/// rather than from source on this machine.
+const PREBUILT: bool = matches!(env!("HEMATITE_PREBUILT").as_bytes(), b"1");
+
 /// Where an update would be installed, or why it can't be.
 pub fn install_dir() -> Result<PathBuf, String> {
-    if crate::VERSION.contains("-dev") {
+    if crate::VERSION.contains("-dev") && !PREBUILT {
         return Err("This is a development build. Update it with git pull and cargo build.".into());
     }
     let exe = std::env::current_exe().map_err(|e| format!("Could not find the running program: {e}"))?;
@@ -505,6 +566,37 @@ mod tests {
     }
 
     #[test]
+    fn ci_builds() {
+        let ci = Channel::Ci;
+        // Another commit of the same version, or a later version.
+        assert!(is_update(ci, "2026.12.4-dev+bbbbbbb", "2026.12.4-dev+aaaaaaa"));
+        assert!(is_update(ci, "2026.12.4-dev+bbbbbbb", "2026.12.3"));
+        // The same commit, a CI build older than the release you have, or
+        // one from before the version bump.
+        assert!(!is_update(ci, "2026.12.4-dev+aaaaaaa", "2026.12.4-dev+aaaaaaa.dirty"));
+        assert!(!is_update(ci, "2026.12.3-dev+bbbbbbb", "2026.12.3"));
+        assert!(!is_update(ci, "2026.12.3-dev+bbbbbbb", "2026.12.4-dev+aaaaaaa"));
+        // Releases ignore CI versions' commits.
+        assert!(!is_update(Channel::Releases, "2026.12.3", "2026.12.4-dev+aaaaaaa"));
+
+        let json = r#"{
+            "tag_name": "ci-latest",
+            "name": "Hematite CI build 2026.12.4-dev+bbbbbbb",
+            "html_url": "https://github.com/Belligerently/hematite/releases/tag/ci-latest",
+            "body": "Built from main.",
+            "assets": [
+                {"name": "hematite-ci-linux-x86_64.tar.gz", "browser_download_url": "https://x/c.tar.gz", "size": 5},
+                {"name": "hematite-ci-linux-x86_64.tar.gz.sha256", "browser_download_url": "https://x/c.sha256", "size": 9}
+            ]
+        }"#;
+        let r = parse_release(json, "x86_64").unwrap();
+        assert_eq!(r.channel, Channel::Ci);
+        assert_eq!(r.version, "2026.12.4-dev+bbbbbbb");
+        assert_eq!(r.archive.unwrap().url, "https://x/c.tar.gz");
+        assert_eq!(r.checksum.unwrap().url, "https://x/c.sha256");
+    }
+
+    #[test]
     fn release_json() {
         let json = r#"{
             "tag_name": "v2026.12.3",
@@ -590,6 +682,7 @@ mod tests {
 
     fn release(base: &str, sum: Option<String>) -> Release {
         Release {
+            channel: Channel::Releases,
             version: "9999.1.1".into(),
             notes: String::new(),
             page: String::new(),

@@ -16,7 +16,7 @@ use crate::automation::Automation;
 use crate::history::{self, History};
 use crate::inspect::Inspection;
 use crate::runner::{Log, Session, SharedLog, State, Stream};
-use crate::settings::{self, Accent, CardSize, LibrarySort, LibraryView, Settings, Theme};
+use crate::settings::{self, Accent, CardSize, LibrarySort, LibraryView, Settings, Theme, UpdateChannel};
 use crate::theme::{self, Palette};
 use crate::titles::{self, Device, TitleSettings};
 use crate::update::{self, NoteLine, Status, Updater};
@@ -121,7 +121,7 @@ impl HematiteApp {
         };
         if app.settings.check_updates && (app.automation.is_none() || std::env::var_os("HEMATITE_UPDATE_URL").is_some())
         {
-            app.updater.check(&cc.egui_ctx, false);
+            app.updater.check(&cc.egui_ctx, app.settings.update_channel, false);
         }
         app.rescan();
         if let Some(a) = &app.automation {
@@ -526,7 +526,10 @@ impl HematiteApp {
                 ui.ctx().copy_text(crate::VERSION.to_string());
             }
             let update_badge = match self.updater.status() {
-                Status::Available(r) => Some(format!("Update: {}", r.version)),
+                Status::Available(r) => Some(match r.channel {
+                    UpdateChannel::Releases => format!("Update: {}", r.version),
+                    UpdateChannel::Ci => "New CI build".to_string(),
+                }),
                 Status::Downloading { done, total, .. } if total > 0 => {
                     Some(format!("Updating… {}%", done * 100 / total))
                 }
@@ -1608,7 +1611,7 @@ impl HematiteApp {
             w::card_title(
                 ui,
                 "Updates",
-                Some("New versions come from the project's GitHub releases. Nothing is installed without asking."),
+                Some("New versions come from the project's GitHub page. Nothing is installed without asking."),
             );
             setting_row(
                 ui,
@@ -1619,6 +1622,26 @@ impl HematiteApp {
                     w::toggle(ui, &mut self.settings.check_updates);
                 },
             );
+            let before = self.settings.update_channel;
+            setting_row(
+                ui,
+                p,
+                "Update from",
+                match before {
+                    UpdateChannel::Releases => "Tested versions, with release notes.",
+                    UpdateChannel::Ci => "Each change that passes CI. Newest, least tested.",
+                },
+                |ui| {
+                    w::segmented(
+                        ui,
+                        &mut self.settings.update_channel,
+                        &[(UpdateChannel::Releases, "Releases"), (UpdateChannel::Ci, "CI builds")],
+                    );
+                },
+            );
+            if self.settings.update_channel != before && !self.updater.busy() {
+                self.updater.check(&ctx, self.settings.update_channel, true);
+            }
             ui.separator();
             let status = self.updater.status();
             ui.horizontal(|ui| {
@@ -1634,11 +1657,7 @@ impl HematiteApp {
                         p.success,
                         format!("Hematite {} is up to date.", crate::VERSION),
                     ),
-                    Status::Available(r) => (
-                        Icon::Download,
-                        p.accent,
-                        format!("Hematite {} is available.", r.version),
-                    ),
+                    Status::Available(r) => (Icon::Download, p.accent, format!("{} is available.", update_name(r))),
                     Status::Downloading {
                         release, done, total, ..
                     } => (
@@ -1654,7 +1673,7 @@ impl HematiteApp {
                     Status::Installed(r) => (
                         Icon::Check,
                         p.success,
-                        format!("Hematite {} is installed. Restart to use it.", r.version),
+                        format!("{} is installed. Restart to use it.", update_name(r)),
                     ),
                     Status::Failed { error, .. } => (Icon::Warning, p.error, error.clone()),
                 };
@@ -1674,7 +1693,7 @@ impl HematiteApp {
                     .show(ui)
                     .clicked()
                 {
-                    self.updater.check(&ctx, true);
+                    self.updater.check(&ctx, self.settings.update_channel, true);
                 }
                 if matches!(
                     status,
@@ -1800,7 +1819,7 @@ impl HematiteApp {
                             ui,
                             Icon::Download,
                             p.accent,
-                            &format!("Hematite {} is available", r.version),
+                            &format!("{} is available", update_name(r)),
                             &format!("You have {}.", crate::VERSION),
                         );
                         notes(ui, r);
@@ -1854,7 +1873,7 @@ impl HematiteApp {
                             ui,
                             Icon::Download,
                             p.accent,
-                            &format!("Downloading Hematite {}", release.version),
+                            &format!("Downloading {}", update_name(release)),
                             "You can keep using Hematite while this runs.",
                         );
                         let f = if *total > 0 { *done as f32 / *total as f32 } else { 0.0 };
@@ -1896,7 +1915,7 @@ impl HematiteApp {
                             ui,
                             Icon::Download,
                             p.accent,
-                            &format!("Installing Hematite {}", r.version),
+                            &format!("Installing {}", update_name(r)),
                             "Checking the download and replacing the program files…",
                         );
                         w::meter(ui, ui.available_width(), 10.0, 1.0, p.accent);
@@ -1907,7 +1926,7 @@ impl HematiteApp {
                             ui,
                             Icon::Check,
                             p.success,
-                            &format!("Hematite {} is installed", r.version),
+                            &format!("{} is installed", update_name(r)),
                             "Restart Hematite to start using it.",
                         );
                         if running {
@@ -2429,6 +2448,14 @@ fn accent_preview(ui: &mut egui::Ui, p: &Palette) {
                 w::paint_logo(ui.painter(), r, p.accent);
             });
         });
+}
+
+/// "Hematite 2026.12.3" or "CI build 2026.12.4-dev+abc1234".
+fn update_name(r: &update::Release) -> String {
+    match r.channel {
+        UpdateChannel::Releases => format!("Hematite {}", r.version),
+        UpdateChannel::Ci => format!("CI build {}", r.version),
+    }
 }
 
 /// Label + description on the left, control on the right.

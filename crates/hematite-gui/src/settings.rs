@@ -109,6 +109,17 @@ pub enum LibrarySort {
     Compatibility,
 }
 
+/// Where the app looks for updates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateChannel {
+    /// Tagged GitHub releases.
+    #[default]
+    Releases,
+    /// Every build of `main` that passes CI.
+    Ci,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -138,6 +149,7 @@ pub struct Settings {
     pub usb_drive: Option<PathBuf>,
     /// Look for a new Hematite release at startup.
     pub check_updates: bool,
+    pub update_channel: UpdateChannel,
     /// A release the user chose to skip; no pop-up for it at startup.
     pub skipped_update: Option<String>,
 }
@@ -160,6 +172,7 @@ impl Default for Settings {
             max_log_lines: 20_000,
             usb_drive: None,
             check_updates: true,
+            update_channel: UpdateChannel::Releases,
             skipped_update: None,
         }
     }
