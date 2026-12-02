@@ -208,6 +208,8 @@ a plausible success value and leave a comment explaining why.
 | `HEMATITE_GUI_PAGE=library\|title\|console\|settings` | Page for the screenshot |
 | `HEMATITE_GUI_SELECT=<name>` | Select the first title whose name contains this |
 | `HEMATITE_GUI_AUTORUN=1` | Run the selected title and wait for it before the screenshot |
+| `HEMATITE_GUI_UPDATE=install\|progress` | With `HEMATITE_UPDATE_URL`: press *Update now*, then shoot when it's installed or partway through the download |
+| `HEMATITE_UPDATE_URL=url` | Check this URL (GitHub release JSON) for updates instead of the latest GitHub release |
 | `HEMATITE_RELEASE=1` | Build-time: stamp a plain release version |
 
 **Guest crashes.** A guest `abort()` prints a backtrace of image-relative
@@ -310,6 +312,13 @@ Hematite uses **date versions**, `YYYY.MM.N`:
 
    The notes file gets a build table appended: commit, build date, glibc
    baseline, Rust toolchain and checksum.
+
+   The app's updater (`crates/hematite-gui/src/update.rs`) reads this
+   release from the GitHub API: it shows the notes up to `## Build`, downloads
+   `hematite-<version>-linux-<arch>.tar.gz`, checks it against the `.sha256`
+   file and renames the files in the archive's top folder over the installed
+   ones. Keep those asset names and the archive layout, or older versions
+   can't update.
 3. Bump `Cargo.toml` to the **next** version (`2026.12.2`, or `2027.1.1` in a
    new month) and commit, so later builds read `2026.12.2-dev+…` rather than
    looking older than the release.

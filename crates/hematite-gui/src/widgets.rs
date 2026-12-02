@@ -33,6 +33,7 @@ pub enum Icon {
     Copy,
     List,
     Save,
+    Download,
 }
 
 /// Draw `icon` inside `rect` (should be square) with stroke color `c`.
@@ -175,6 +176,13 @@ pub fn paint_icon(p: &egui::Painter, rect: Rect, icon: Icon, c: Color32) {
                 vec![at(0.06, 0.66), at(0.06, 0.94), at(0.94, 0.94), at(0.94, 0.66)],
                 st,
             ));
+        }
+        Icon::Download => {
+            // Arrow into a tray, inside a circle.
+            p.circle_stroke(at(0.5, 0.5), s * 0.47, st);
+            p.line_segment([at(0.5, 0.22), at(0.5, 0.62)], st);
+            p.add(Shape::line(vec![at(0.33, 0.47), at(0.5, 0.64), at(0.67, 0.47)], st));
+            p.line_segment([at(0.3, 0.76), at(0.7, 0.76)], st);
         }
         Icon::Copy => {
             let a = Rect::from_min_max(at(0.3, 0.3), at(0.96, 0.96));

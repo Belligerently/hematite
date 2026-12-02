@@ -4,7 +4,9 @@
 //! Set `HEMATITE_GUI_SCREENSHOT=/path/shot.ppm` to save a screenshot and quit.
 //! Optional: `HEMATITE_GUI_PAGE=library|title|console|settings`,
 //! `HEMATITE_GUI_SELECT=<part of a title name>`, `HEMATITE_GUI_AUTORUN=1` (run the selected
-//! title and wait for it to exit before the screenshot).
+//! title and wait for it to exit before the screenshot),
+//! `HEMATITE_GUI_UPDATE=install|progress` (with `HEMATITE_UPDATE_URL`: press
+//! "Update now" and shoot when it's done, or partway through the download).
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -16,6 +18,8 @@ use crate::app::Page;
 pub struct Automation {
     pub page: Page,
     pub select: Option<String>,
+    /// `HEMATITE_GUI_UPDATE`: "install" or "progress".
+    pub update: Option<String>,
     autorun: bool,
     started_run: bool,
     path: PathBuf,
@@ -37,6 +41,7 @@ impl Automation {
         Some(Automation {
             page,
             select: std::env::var("HEMATITE_GUI_SELECT").ok(),
+            update: std::env::var("HEMATITE_GUI_UPDATE").ok(),
             autorun: flag("HEMATITE_GUI_AUTORUN"),
             started_run: false,
             path,
@@ -58,7 +63,7 @@ impl Automation {
     pub fn tick(&mut self, ctx: &egui::Context, running: bool) {
         self.frames += 1;
         ctx.request_repaint();
-        let waiting_for_run = self.autorun && (!self.started_run || running);
+        let waiting_for_run = (self.autorun && !self.started_run) || running;
         if waiting_for_run {
             self.settled_frames = 0;
             return;

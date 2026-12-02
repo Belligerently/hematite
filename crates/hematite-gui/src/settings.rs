@@ -136,6 +136,10 @@ pub struct Settings {
     /// The folder titles see as a USB drive (`E:\`); `None` uses the
     /// default under `~/.local/share/hematite/usb`.
     pub usb_drive: Option<PathBuf>,
+    /// Look for a new Hematite release at startup.
+    pub check_updates: bool,
+    /// A release the user chose to skip; no pop-up for it at startup.
+    pub skipped_update: Option<String>,
 }
 
 impl Default for Settings {
@@ -155,6 +159,8 @@ impl Default for Settings {
             force_relocate: false,
             max_log_lines: 20_000,
             usb_drive: None,
+            check_updates: true,
+            skipped_update: None,
         }
     }
 }

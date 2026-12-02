@@ -19,6 +19,7 @@ use crate::runner::{Log, Session, SharedLog, State, Stream};
 use crate::settings::{self, Accent, CardSize, LibrarySort, LibraryView, Settings, Theme};
 use crate::theme::{self, Palette};
 use crate::titles::{self, Device, TitleSettings};
+use crate::update::{self, NoteLine, Status, Updater};
 use crate::widgets::{self as w, Button, Icon};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +63,7 @@ pub struct HematiteApp {
     /// The title the current session belongs to, its start time and where its log begins.
     session_meta: Option<(PathBuf, u64, usize)>,
     focus_search: bool,
+    updater: Updater,
 }
 
 /// (DLL name, delay-loaded, [(function, implemented)]) for the title page.
@@ -115,7 +117,12 @@ impl HematiteApp {
             title_settings: TitleSettings::load(),
             session_meta: None,
             focus_search: false,
+            updater: Updater::new(),
         };
+        if app.settings.check_updates && (app.automation.is_none() || std::env::var_os("HEMATITE_UPDATE_URL").is_some())
+        {
+            app.updater.check(&cc.egui_ctx, false);
+        }
         app.rescan();
         if let Some(a) = &app.automation {
             if let Some(want) = &a.select {
@@ -517,6 +524,26 @@ impl HematiteApp {
                 .clicked()
             {
                 ui.ctx().copy_text(crate::VERSION.to_string());
+            }
+            let update_badge = match self.updater.status() {
+                Status::Available(r) => Some(format!("Update: {}", r.version)),
+                Status::Downloading { done, total, .. } if total > 0 => {
+                    Some(format!("Updating… {}%", done * 100 / total))
+                }
+                Status::Downloading { .. } | Status::Installing(_) => Some("Updating…".to_string()),
+                Status::Installed(_) => Some("Restart to update".to_string()),
+                _ => None,
+            };
+            if let Some(text) = update_badge {
+                if w::chip(ui, &text, p.accent)
+                    .on_hover_text("Show the update")
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .interact(Sense::click())
+                    .clicked()
+                {
+                    self.updater.dialog = true;
+                }
+                ui.add_space(4.0);
             }
             w::chip(ui, "PRE-ALPHA", p.warning)
                 .on_hover_text("Hematite runs test programs, not games yet. See the roadmap.");
@@ -1390,6 +1417,9 @@ impl HematiteApp {
             });
             ui.add_space(14.0);
 
+            self.updates_card(ui, p);
+            ui.add_space(14.0);
+
             w::card(ui, |ui| {
                 ui.horizontal(|ui| {
                     w::card_title(ui, "Appearance", Some("Make Hematite yours. Changes apply instantly."));
@@ -1562,6 +1592,389 @@ impl HematiteApp {
                     .color(p.text_faint),
             );
         });
+    }
+
+    // ------------------------------------------------------------ updates
+
+    fn open_url(&mut self, url: &str) {
+        if let Err(e) = std::process::Command::new("xdg-open").arg(url).spawn() {
+            self.toast(format!("xdg-open: {e}"), true);
+        }
+    }
+
+    fn updates_card(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let ctx = ui.ctx().clone();
+        w::card(ui, |ui| {
+            w::card_title(
+                ui,
+                "Updates",
+                Some("New versions come from the project's GitHub releases. Nothing is installed without asking."),
+            );
+            setting_row(
+                ui,
+                p,
+                "Check at startup",
+                "Look for a new release each time Hematite opens.",
+                |ui| {
+                    w::toggle(ui, &mut self.settings.check_updates);
+                },
+            );
+            ui.separator();
+            let status = self.updater.status();
+            ui.horizontal(|ui| {
+                let (icon, color, text) = match &status {
+                    Status::Idle => (
+                        Icon::Refresh,
+                        p.text_dim,
+                        format!("You have Hematite {}.", crate::VERSION),
+                    ),
+                    Status::Checking => (Icon::Refresh, p.text_dim, "Checking for updates…".to_string()),
+                    Status::UpToDate => (
+                        Icon::Check,
+                        p.success,
+                        format!("Hematite {} is up to date.", crate::VERSION),
+                    ),
+                    Status::Available(r) => (
+                        Icon::Download,
+                        p.accent,
+                        format!("Hematite {} is available.", r.version),
+                    ),
+                    Status::Downloading {
+                        release, done, total, ..
+                    } => (
+                        Icon::Download,
+                        p.accent,
+                        format!(
+                            "Downloading {}… {}%",
+                            release.version,
+                            if *total > 0 { done * 100 / total } else { 0 }
+                        ),
+                    ),
+                    Status::Installing(r) => (Icon::Download, p.accent, format!("Installing {}…", r.version)),
+                    Status::Installed(r) => (
+                        Icon::Check,
+                        p.success,
+                        format!("Hematite {} is installed. Restart to use it.", r.version),
+                    ),
+                    Status::Failed { error, .. } => (Icon::Warning, p.error, error.clone()),
+                };
+                if matches!(status, Status::Checking) {
+                    ui.add(egui::Spinner::new().size(16.0).color(p.text_dim));
+                } else {
+                    w::icon(ui, icon, 16.0, color);
+                }
+                ui.add(egui::Label::new(RichText::new(text).color(p.text)).wrap());
+            });
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let busy = self.updater.busy();
+                if Button::primary("Check now")
+                    .icon(Icon::Refresh)
+                    .enabled(!busy)
+                    .show(ui)
+                    .clicked()
+                {
+                    self.updater.check(&ctx, true);
+                }
+                if matches!(
+                    status,
+                    Status::Available(_)
+                        | Status::Downloading { .. }
+                        | Status::Installing(_)
+                        | Status::Installed(_)
+                        | Status::Failed { release: Some(_), .. }
+                ) && Button::secondary("Show update").icon(Icon::Download).show(ui).clicked()
+                {
+                    self.updater.dialog = true;
+                }
+                if Button::ghost("All releases").show(ui).clicked() {
+                    self.open_url(&format!("https://github.com/{}/releases", update::REPO));
+                }
+            });
+            if let Some(v) = self.settings.skipped_update.clone() {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("Skipped version {v}."))
+                            .small()
+                            .color(p.text_faint),
+                    );
+                    if ui.small_button("Undo").clicked() {
+                        self.settings.skipped_update = None;
+                    }
+                });
+            }
+        });
+    }
+
+    fn update_dialog(&mut self, ctx: &egui::Context, p: &Palette) {
+        if !self.updater.dialog {
+            return;
+        }
+        let status = self.updater.status();
+        if matches!(status, Status::Idle | Status::Checking | Status::UpToDate) {
+            self.updater.dialog = false;
+            return;
+        }
+        enum Act {
+            Install(update::Release),
+            Skip(String),
+            Open(String),
+            Restart,
+            Close,
+        }
+        let mut act = None;
+        let running = self.session.as_ref().is_some_and(crate::runner::Session::is_running);
+        let modal = egui::Modal::new(egui::Id::unique("hematite-update"))
+            .backdrop_color(Color32::from_black_alpha(140))
+            .frame(
+                w::card_frame(p)
+                    .inner_margin(egui::Margin::same(24))
+                    .shadow(egui::Shadow {
+                        offset: [0, 12],
+                        blur: 40,
+                        spread: 0,
+                        color: Color32::from_black_alpha(120),
+                    }),
+            )
+            .show(ctx, |ui| {
+                ui.set_width(520.0);
+                let header = |ui: &mut egui::Ui, icon: Icon, color: Color32, title: &str, sub: &str| {
+                    ui.horizontal(|ui| {
+                        let (rect, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
+                        ui.painter()
+                            .circle_filled(rect.center(), 22.0, w::mix(p.card, color, 0.18));
+                        w::paint_icon(
+                            ui.painter(),
+                            Rect::from_center_size(rect.center(), vec2(24.0, 24.0)),
+                            icon,
+                            color,
+                        );
+                        ui.add_space(6.0);
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.label(RichText::new(title).font(theme::semibold(18.0)).color(p.text));
+                            ui.label(RichText::new(sub).color(p.text_dim));
+                        });
+                    });
+                    ui.add_space(14.0);
+                };
+                let notes = |ui: &mut egui::Ui, r: &update::Release| {
+                    if r.notes.trim().is_empty() {
+                        return;
+                    }
+                    egui::Frame::new()
+                        .fill(p.raised)
+                        .corner_radius(CornerRadius::same(10))
+                        .inner_margin(egui::Margin::symmetric(16, 12))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.y = 4.0;
+                                for line in update::note_lines(&r.notes) {
+                                    match line {
+                                        NoteLine::Heading(t) => {
+                                            ui.label(RichText::new(t).font(theme::semibold(15.0)).color(p.text));
+                                        }
+                                        NoteLine::Bullet(t) => {
+                                            ui.horizontal_top(|ui| {
+                                                ui.label(RichText::new("•").color(p.accent));
+                                                ui.add(egui::Label::new(RichText::new(t).color(p.text_dim)).wrap());
+                                            });
+                                        }
+                                        NoteLine::Text(t) => {
+                                            ui.add(egui::Label::new(RichText::new(t).color(p.text_dim)).wrap());
+                                        }
+                                        NoteLine::Gap => ui.add_space(4.0),
+                                    }
+                                }
+                            });
+                        });
+                    ui.add_space(16.0);
+                };
+                let buttons = |ui: &mut egui::Ui, add: &mut dyn FnMut(&mut egui::Ui)| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| add(ui));
+                };
+                match &status {
+                    Status::Available(r) => {
+                        header(
+                            ui,
+                            Icon::Download,
+                            p.accent,
+                            &format!("Hematite {} is available", r.version),
+                            &format!("You have {}.", crate::VERSION),
+                        );
+                        notes(ui, r);
+                        let blocked = match (update::install_dir(), &r.archive) {
+                            (Err(why), _) => Some(why),
+                            (Ok(_), None) => Some(format!(
+                                "This release has no download for linux-{}.",
+                                std::env::consts::ARCH
+                            )),
+                            (Ok(_), Some(_)) => None,
+                        };
+                        if let Some(why) = &blocked {
+                            ui.horizontal(|ui| {
+                                w::icon(ui, Icon::Warning, 16.0, p.warning);
+                                ui.add(egui::Label::new(RichText::new(why).color(p.text_dim)).wrap());
+                            });
+                            ui.add_space(12.0);
+                        } else if let Some(a) = &r.archive {
+                            ui.label(
+                                RichText::new(format!("Download size {}", update::size(a.size)))
+                                    .small()
+                                    .color(p.text_faint),
+                            );
+                            ui.add_space(8.0);
+                        }
+                        buttons(ui, &mut |ui| {
+                            if blocked.is_none() {
+                                if Button::primary("Update now").icon(Icon::Download).show(ui).clicked() {
+                                    act = Some(Act::Install(r.clone()));
+                                }
+                            } else if Button::primary("Open release page").show(ui).clicked() {
+                                act = Some(Act::Open(r.page.clone()));
+                            }
+                            if Button::secondary("Later").show(ui).clicked() {
+                                act = Some(Act::Close);
+                            }
+                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                if Button::ghost("Skip this version").show(ui).clicked() {
+                                    act = Some(Act::Skip(r.version.clone()));
+                                }
+                            });
+                        });
+                    }
+                    Status::Downloading {
+                        release,
+                        done,
+                        total,
+                        started,
+                    } => {
+                        header(
+                            ui,
+                            Icon::Download,
+                            p.accent,
+                            &format!("Downloading Hematite {}", release.version),
+                            "You can keep using Hematite while this runs.",
+                        );
+                        let f = if *total > 0 { *done as f32 / *total as f32 } else { 0.0 };
+                        w::meter(ui, ui.available_width(), 10.0, f, p.accent);
+                        ui.add_space(6.0);
+                        let secs = started.elapsed().as_secs_f64().max(0.1);
+                        let rate = *done as f64 / secs;
+                        let mut info = format!("{} of {}", update::size(*done), update::size(*total));
+                        if secs > 0.5 && rate > 0.0 {
+                            info += &format!(" · {}/s", update::size(rate as u64));
+                            if *total > *done {
+                                let left = ((*total - *done) as f64 / rate).ceil() as u64;
+                                info += &if left >= 60 {
+                                    format!(" · {} min {} s left", left / 60, left % 60)
+                                } else {
+                                    format!(" · {left} s left")
+                                };
+                            }
+                        }
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(info).small().color(p.text_dim));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.label(
+                                    RichText::new(format!("{:.0}%", f * 100.0))
+                                        .font(theme::semibold(13.0))
+                                        .color(p.text),
+                                );
+                            });
+                        });
+                        ui.add_space(16.0);
+                        buttons(ui, &mut |ui| {
+                            if Button::secondary("Hide").show(ui).clicked() {
+                                act = Some(Act::Close);
+                            }
+                        });
+                    }
+                    Status::Installing(r) => {
+                        header(
+                            ui,
+                            Icon::Download,
+                            p.accent,
+                            &format!("Installing Hematite {}", r.version),
+                            "Checking the download and replacing the program files…",
+                        );
+                        w::meter(ui, ui.available_width(), 10.0, 1.0, p.accent);
+                        ui.add_space(16.0);
+                    }
+                    Status::Installed(r) => {
+                        header(
+                            ui,
+                            Icon::Check,
+                            p.success,
+                            &format!("Hematite {} is installed", r.version),
+                            "Restart Hematite to start using it.",
+                        );
+                        if running {
+                            ui.horizontal(|ui| {
+                                w::icon(ui, Icon::Warning, 16.0, p.warning);
+                                ui.label(RichText::new("Stop the running title before restarting.").color(p.text_dim));
+                            });
+                            ui.add_space(12.0);
+                        }
+                        buttons(ui, &mut |ui| {
+                            if Button::primary("Restart now")
+                                .icon(Icon::Refresh)
+                                .enabled(!running)
+                                .show(ui)
+                                .clicked()
+                            {
+                                act = Some(Act::Restart);
+                            }
+                            if Button::secondary("Later").show(ui).clicked() {
+                                act = Some(Act::Close);
+                            }
+                        });
+                    }
+                    Status::Failed { release, error } => {
+                        header(
+                            ui,
+                            Icon::Warning,
+                            p.error,
+                            "The update didn't install",
+                            "Your current version still works.",
+                        );
+                        ui.add(egui::Label::new(RichText::new(error).color(p.text_dim)).wrap());
+                        ui.add_space(16.0);
+                        buttons(ui, &mut |ui| {
+                            if let Some(r) = release {
+                                if Button::primary("Try again").icon(Icon::Refresh).show(ui).clicked() {
+                                    act = Some(Act::Install(r.clone()));
+                                }
+                                if Button::secondary("Open release page").show(ui).clicked() {
+                                    act = Some(Act::Open(r.page.clone()));
+                                }
+                            }
+                            if Button::ghost("Close").show(ui).clicked() {
+                                act = Some(Act::Close);
+                            }
+                        });
+                    }
+                    Status::Idle | Status::Checking | Status::UpToDate => {}
+                }
+            });
+        if modal.should_close() && act.is_none() {
+            act = Some(Act::Close);
+        }
+        match act {
+            Some(Act::Install(r)) => self.updater.install(ctx, r),
+            Some(Act::Skip(v)) => {
+                self.settings.skipped_update = Some(v);
+                self.updater.dialog = false;
+            }
+            Some(Act::Open(url)) => self.open_url(&url),
+            Some(Act::Restart) => match update::restart() {
+                Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                Err(e) => self.toast(format!("Could not restart: {e}"), true),
+            },
+            Some(Act::Close) => self.updater.dialog = false,
+            None => {}
+        }
     }
 
     fn toast_ui(&mut self, ctx: &egui::Context, p: &Palette) {
@@ -2033,6 +2446,19 @@ fn setting_row(ui: &mut egui::Ui, p: &Palette, title: &str, desc: &str, control:
 impl eframe::App for HematiteApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.apply_theme(ctx);
+        if let Some(result) = self.updater.take_result() {
+            let manual = self.updater.manual;
+            match result {
+                Status::Available(r) => {
+                    if manual || self.settings.skipped_update.as_deref() != Some(r.version.as_str()) {
+                        self.updater.dialog = true;
+                    }
+                }
+                Status::UpToDate if manual => self.toast(format!("Hematite {} is up to date.", crate::VERSION), false),
+                Status::Failed { error, .. } if manual => self.toast(error, true),
+                _ => {}
+            }
+        }
         if let Some(s) = &mut self.session {
             let finished = s.poll();
             if finished {
@@ -2046,6 +2472,20 @@ impl eframe::App for HematiteApp {
                 self.record_session();
             }
         }
+        // Automation holds the screenshot until the update reaches the
+        // state it wants to show.
+        let update_mode = self.automation.as_ref().and_then(|a| a.update.clone());
+        if let (Some(_), Status::Available(r)) = (&update_mode, self.updater.status()) {
+            if !self.updater.busy() {
+                self.updater.install(ctx, r);
+            }
+        }
+        let update_busy = match (update_mode.as_deref(), self.updater.status()) {
+            (Some("progress"), Status::Downloading { done, total, .. }) => total == 0 || done * 100 / total < 40,
+            (Some(_), Status::Available(_) | Status::Checking) => true,
+            (Some("progress"), _) => false,
+            _ => self.updater.busy(),
+        };
         if let Some(a) = &mut self.automation {
             let running = self.session.as_ref().is_some_and(Session::is_running);
             if a.should_autorun() {
@@ -2055,7 +2495,7 @@ impl eframe::App for HematiteApp {
                 }
                 self.page = page;
             } else {
-                a.tick(ctx, running);
+                a.tick(ctx, running || update_busy);
             }
         }
     }
@@ -2089,6 +2529,7 @@ impl eframe::App for HematiteApp {
                 Page::Settings => self.settings_page(ui, &p),
             });
         drop_overlay(&ctx, &p);
+        self.update_dialog(&ctx, &p);
         self.toast_ui(&ctx, &p);
         self.persist_settings();
     }

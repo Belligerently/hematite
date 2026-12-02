@@ -9,6 +9,7 @@ mod runner;
 mod settings;
 mod theme;
 mod titles;
+mod update;
 mod widgets;
 
 use std::process::ExitCode;

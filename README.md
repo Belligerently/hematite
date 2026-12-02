@@ -96,6 +96,9 @@ cd hematite-*-linux-x86_64
 ./hematite-gui
 ```
 
+From then on the app tells you when a new release is out and can update
+itself in place (*Settings → Updates*).
+
 **Or build from source** with a recent Rust toolchain:
 
 ```sh
