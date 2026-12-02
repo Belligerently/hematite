@@ -316,6 +316,36 @@ const IID_IAPPLICATIONVIEW4: Guid = guid(
     0x46b5,
     [0xbc, 0x3f, 0x9b, 0xf6, 0x53, 0xe7, 0x4b, 0x5e],
 );
+const IID_IKEYEVENTARGS: Guid = guid(
+    0x5ff5e930,
+    0x2544,
+    0x4a17,
+    [0xbd, 0x78, 0x1f, 0x2f, 0xde, 0xbb, 0x10, 0x6b],
+);
+const IID_IKEYEVENTARGS2: Guid = guid(
+    0x583add98,
+    0x0790,
+    0x4571,
+    [0x9b, 0x12, 0x64, 0x5e, 0xf9, 0xd7, 0x9e, 0x42],
+);
+const IID_IACCELERATORKEYEVENTARGS: Guid = guid(
+    0xff1c4c4a,
+    0x9287,
+    0x470b,
+    [0x83, 0x6e, 0x90, 0x86, 0xe3, 0x12, 0x6a, 0xde],
+);
+const IID_IACCELERATORKEYEVENTARGS2: Guid = guid(
+    0xd300a9f6,
+    0x2f7e,
+    0x4873,
+    [0xa5, 0x55, 0x16, 0x6e, 0x59, 0x6e, 0xe1, 0xc5],
+);
+const IID_ICHARACTERRECEIVEDEVENTARGS: Guid = guid(
+    0xc584659f,
+    0x99b2,
+    0x4bcc,
+    [0xbd, 0x33, 0x04, 0xe6, 0x3f, 0x42, 0x90, 0x2e],
+);
 const IID_ICOREACCELERATORKEYS: Guid = guid(
     0x9ffdf7f5,
     0xb8c9,
@@ -1011,9 +1041,197 @@ unsafe extern "win64" fn window_close(_this: u64) -> HRESULT {
     S_OK
 }
 
-/// `CoreVirtualKeyStates.None`: no keyboard input yet.
-unsafe extern "win64" fn key_state(_this: u64, _key: u32, out: *mut u32) -> HRESULT {
-    u32_out(out, 0)
+/// Which virtual keys are down (from the window's key events).
+static KEYS: [std::sync::atomic::AtomicBool; 256] = [const { std::sync::atomic::AtomicBool::new(false) }; 256];
+
+fn key_down(vk: u8) -> bool {
+    KEYS[vk as usize].load(Ordering::Relaxed)
+}
+
+/// `GetKeyState`/`GetAsyncKeyState(VirtualKey)`: `CoreVirtualKeyStates.Down`
+/// (1) or `None` (0).
+unsafe extern "win64" fn key_state(_this: u64, key: u32, out: *mut u32) -> HRESULT {
+    let down = key < 256 && key_down(key as u8);
+    if down {
+        com::trace!("GetKeyState({key:#x}) = down");
+    }
+    u32_out(out, u32::from(down))
+}
+
+// ------------------------------------------------------------------ key events
+
+/// `CorePhysicalKeyStatus`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct KeyStatus {
+    repeat_count: u32,
+    scan_code: u32,
+    is_extended_key: u8,
+    is_menu_key_down: u8,
+    was_key_down: u8,
+    is_key_released: u8,
+}
+
+const _: () = assert!(std::mem::size_of::<KeyStatus>() == 12);
+
+/// Data of the key event-args objects.
+struct KeyArgs {
+    handled: AtomicBool,
+    vk: u32,
+    /// `CoreAcceleratorKeyEventType` (0 = KeyDown, 1 = KeyUp).
+    event_type: u32,
+    char_code: u32,
+    status: KeyStatus,
+}
+
+unsafe extern "win64" fn key_get_handled(this: u64, out: *mut u8) -> HRESULT {
+    bool_out(out, com::data::<KeyArgs>(this).handled.load(Ordering::Relaxed))
+}
+
+unsafe extern "win64" fn key_put_handled(this: u64, v: u8) -> HRESULT {
+    com::data::<KeyArgs>(this).handled.store(v != 0, Ordering::Relaxed);
+    S_OK
+}
+
+unsafe extern "win64" fn key_virtual_key(this: u64, out: *mut u32) -> HRESULT {
+    u32_out(out, com::data::<KeyArgs>(this).vk)
+}
+
+unsafe extern "win64" fn key_status(this: u64, out: *mut KeyStatus) -> HRESULT {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    *out = com::data::<KeyArgs>(this).status;
+    S_OK
+}
+
+unsafe extern "win64" fn key_event_type(this: u64, out: *mut u32) -> HRESULT {
+    u32_out(out, com::data::<KeyArgs>(this).event_type)
+}
+
+unsafe extern "win64" fn key_char_code(this: u64, out: *mut u32) -> HRESULT {
+    u32_out(out, com::data::<KeyArgs>(this).char_code)
+}
+
+fn key_handled_iface() -> Interface {
+    iface(
+        "ICoreWindowEventArgs",
+        IID_ICOREWINDOWEVENTARGS,
+        Methods::new()
+            .f("get_Handled", p!(key_get_handled))
+            .f("put_Handled", p!(key_put_handled)),
+    )
+}
+
+fn key_args_class() -> &'static ClassInfo {
+    static CLASS: OnceLock<ClassInfo> = OnceLock::new();
+    com::class_info(&CLASS, || Class {
+        name: "Windows.UI.Core.KeyEventArgs",
+        interfaces: vec![
+            iface(
+                "IKeyEventArgs",
+                IID_IKEYEVENTARGS,
+                Methods::new()
+                    .f("get_VirtualKey", p!(key_virtual_key))
+                    .f("get_KeyStatus", p!(key_status)),
+            ),
+            iface(
+                "IKeyEventArgs2",
+                IID_IKEYEVENTARGS2,
+                Methods::new().f("get_DeviceId", p!(empty_string)),
+            ),
+            key_handled_iface(),
+        ],
+    })
+}
+
+fn accelerator_args_class() -> &'static ClassInfo {
+    static CLASS: OnceLock<ClassInfo> = OnceLock::new();
+    com::class_info(&CLASS, || Class {
+        name: "Windows.UI.Core.AcceleratorKeyEventArgs",
+        interfaces: vec![
+            iface(
+                "IAcceleratorKeyEventArgs",
+                IID_IACCELERATORKEYEVENTARGS,
+                Methods::new()
+                    .f("get_EventType", p!(key_event_type))
+                    .f("get_VirtualKey", p!(key_virtual_key))
+                    .f("get_KeyStatus", p!(key_status)),
+            ),
+            iface(
+                "IAcceleratorKeyEventArgs2",
+                IID_IACCELERATORKEYEVENTARGS2,
+                Methods::new().f("get_DeviceId", p!(empty_string)),
+            ),
+            key_handled_iface(),
+        ],
+    })
+}
+
+fn character_args_class() -> &'static ClassInfo {
+    static CLASS: OnceLock<ClassInfo> = OnceLock::new();
+    com::class_info(&CLASS, || Class {
+        name: "Windows.UI.Core.CharacterReceivedEventArgs",
+        interfaces: vec![
+            iface(
+                "ICharacterReceivedEventArgs",
+                IID_ICHARACTERRECEIVEDEVENTARGS,
+                Methods::new()
+                    .f("get_KeyCode", p!(key_char_code))
+                    .f("get_KeyStatus", p!(key_status)),
+            ),
+            key_handled_iface(),
+        ],
+    })
+}
+
+fn new_key_args(class: &'static ClassInfo, vk: u32, event_type: u32, char_code: u32, status: KeyStatus) -> u64 {
+    com::create(
+        class,
+        KeyArgs {
+            handled: AtomicBool::new(false),
+            vk,
+            event_type,
+            char_code,
+            status,
+        },
+    )
+}
+
+/// A key went down or up: `AcceleratorKeyActivated` on the dispatcher
+/// first, then `KeyDown`/`KeyUp` on the window unless it was handled.
+unsafe fn deliver_key(key: crate::keys::WinKey, down: bool, repeat: bool) {
+    com::trace!("key {:#x} {}", key.vk, if down { "down" } else { "up" });
+    let was_down = key_down(key.vk);
+    KEYS[key.vk as usize].store(down, Ordering::Relaxed);
+    let status = KeyStatus {
+        repeat_count: 1,
+        scan_code: key.scan as u32,
+        is_extended_key: u8::from(key.extended),
+        is_menu_key_down: u8::from(key_down(0x12)),
+        was_key_down: u8::from(was_down || repeat),
+        is_key_released: u8::from(!down),
+    };
+    let event_type = if down { 0 } else { 1 };
+    let accel = new_key_args(accelerator_args_class(), key.vk as u32, event_type, 0, status);
+    fire(ev::ACCELERATOR_KEY_ACTIVATED, dispatcher(), accel);
+    let handled = com::data::<KeyArgs>(accel).handled.load(Ordering::Relaxed);
+    com::release(accel);
+    if !handled {
+        let args = new_key_args(key_args_class(), key.vk as u32, event_type, 0, status);
+        fire(if down { ev::KEY_DOWN } else { ev::KEY_UP }, core_window(), args);
+        com::release(args);
+    }
+}
+
+unsafe fn deliver_char(unit: u32) {
+    let status = KeyStatus {
+        repeat_count: 1,
+        ..KeyStatus::default()
+    };
+    let args = new_key_args(character_args_class(), 0, 2, unit, status);
+    fire(ev::CHARACTER_RECEIVED, core_window(), args);
+    com::release(args);
 }
 
 /// `CoreWindowActivationMode.ActivatedInForeground`.
@@ -1875,6 +2093,8 @@ unsafe extern "win64" fn process_events(_this: u64, option: u32) -> HRESULT {
                     }
                 }
                 window::Event::Focused(f) => fire_window_activated(f),
+                window::Event::Key { key, down, repeat } => deliver_key(key, down, repeat),
+                window::Event::Char(unit) => deliver_char(unit),
             }
         }
         if option != PROCESS_UNTIL_QUIT || state().closed {

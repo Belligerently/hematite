@@ -8,11 +8,14 @@
 //! works, just with no window.
 
 use std::cell::RefCell;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::WindowEvent;
+use winit::event::{ElementState, WindowEvent};
+use winit::keyboard::PhysicalKey;
+
+use crate::keys::{self, WinKey};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::platform::pump_events::EventLoopExtPumpEvents;
 use winit::window::{Window, WindowId};
@@ -28,6 +31,76 @@ pub(crate) enum Event {
     Resized(f32, f32),
     Visible(bool),
     Focused(bool),
+    Key {
+        key: WinKey,
+        down: bool,
+        repeat: bool,
+    },
+    /// Text typed (a UTF-16 unit per event, as `CharacterReceived` wants).
+    Char(u32),
+}
+
+/// `HEMATITE_INPUT="2000:Down,2500:Enter"`: key presses to play, in
+/// milliseconds after the window opened (each held for 60 ms). For testing
+/// titles without someone at the keyboard.
+struct Script {
+    start: Instant,
+    /// (when, key, down), in time order.
+    steps: Vec<(Duration, WinKey, bool)>,
+}
+
+impl Script {
+    fn from_env() -> Option<Script> {
+        let spec = std::env::var("HEMATITE_INPUT").ok()?;
+        let mut steps = Vec::new();
+        for item in spec.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let parsed = item
+                .split_once(':')
+                .and_then(|(t, k)| Some((t.trim().parse::<u64>().ok()?, keys::from_name(k.trim())?)));
+            match parsed {
+                Some((ms, key)) => {
+                    steps.push((Duration::from_millis(ms), key, true));
+                    steps.push((Duration::from_millis(ms + 60), key, false));
+                }
+                None => eprintln!("hematite: HEMATITE_INPUT: can't read {item:?} (want ms:Key)"),
+            }
+        }
+        steps.sort_by_key(|s| s.0);
+        Some(Script {
+            start: Instant::now(),
+            steps,
+        })
+    }
+
+    fn due(&mut self) -> Vec<Event> {
+        let now = self.start.elapsed();
+        let n = self.steps.iter().take_while(|s| s.0 <= now).count();
+        self.steps
+            .drain(..n)
+            .flat_map(|(_, key, down)| {
+                let mut v = vec![Event::Key {
+                    key,
+                    down,
+                    repeat: false,
+                }];
+                if down {
+                    if let Some(c) = typed_char(key) {
+                        v.push(Event::Char(c));
+                    }
+                }
+                v
+            })
+            .collect()
+    }
+}
+
+/// The character a scripted key types (letters, digits, Enter, Backspace...).
+fn typed_char(key: WinKey) -> Option<u32> {
+    match key.vk {
+        0x30..=0x39 | 0x20 | 0x0D | 0x08 | 0x09 | 0x1B => Some(key.vk as u32),
+        0x41..=0x5A => Some(key.vk as u32 + 0x20),
+        _ => None,
+    }
 }
 
 struct Host {
@@ -60,6 +133,23 @@ impl ApplicationHandler for Host {
             }
             WindowEvent::Occluded(hidden) => self.events.push(Event::Visible(!hidden)),
             WindowEvent::Focused(focused) => self.events.push(Event::Focused(focused)),
+            WindowEvent::KeyboardInput { event, .. } => {
+                let PhysicalKey::Code(code) = event.physical_key else {
+                    return;
+                };
+                let Some(key) = keys::from_keycode(code) else { return };
+                let down = event.state == ElementState::Pressed;
+                self.events.push(Event::Key {
+                    key,
+                    down,
+                    repeat: event.repeat,
+                });
+                if down {
+                    for unit in event.text.iter().flat_map(|t| t.encode_utf16()) {
+                        self.events.push(Event::Char(unit as u32));
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -68,6 +158,7 @@ impl ApplicationHandler for Host {
 struct State {
     event_loop: EventLoop<()>,
     host: Host,
+    script: Option<Script>,
 }
 
 thread_local! {
@@ -97,6 +188,7 @@ pub(crate) fn open(title: &str) -> bool {
                 window: None,
                 events: Vec::new(),
             },
+            script: Script::from_env(),
         };
         // The first pump creates the window.
         let _ = state.event_loop.pump_app_events(Some(Duration::ZERO), &mut state.host);
@@ -114,7 +206,11 @@ pub(crate) fn pump(wait: Duration) -> Vec<Event> {
             return Vec::new();
         };
         let _ = state.event_loop.pump_app_events(Some(wait), &mut state.host);
-        std::mem::take(&mut state.host.events)
+        let mut events = std::mem::take(&mut state.host.events);
+        if let Some(script) = state.script.as_mut() {
+            events.extend(script.due());
+        }
+        events
     })
 }
 

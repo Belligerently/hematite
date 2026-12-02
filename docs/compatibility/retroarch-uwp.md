@@ -26,8 +26,9 @@ distributed by the libretro project. Hematite never redistributes it.
 | After the first WinRT classes | 350 / 463 (76%) | `Windows.ApplicationModel.Core.CoreApplication`, the UWP app model. On the way it now gets `ApplicationData.Current` (its LocalState and other folders, created under `~/.local/share/hematite/appdata/<identity>/`), `Package.Current.InstalledLocation`, and `AnalyticsInfo` (device family `Windows.Xbox`). |
 | After the UWP app model | 352 / 463 (76%) | `dxgi!CreateDXGIFactory1`: video driver setup. RetroArch runs its view through `CoreApplication::Run` in a real window, handles `Activated`, creates its directory tree in LocalState, reads its resolution from `HdmiDisplayInformation` (through a `RunAsync` round trip), its language from `GlobalizationPreferences`, enters its main loop and polls XInput (no controllers yet). |
 | After GL ES passthrough | 355 / 463 (77%) | **Draws its menu.** With `video_driver = "gl"` and the desktop device family (see below), RetroArch renders its Ozone menu through the host's GL ES (it's been seen on an NVIDIA RTX 5070 Ti, GL ES 3.2). It runs without audio and controllers for now. As an Xbox it insists on Direct3D 11, which reports "no adapters" and makes it fall back by restarting. |
+| After keyboard and gamepad input | 355 / 463 (77%) | **The menu is usable from the keyboard** (arrows, Enter, Backspace...), checked with scripted presses: Down + Enter opens Load Content. Controllers go through XInput on Linux gamepads (not tried with a real controller yet). Still silent. |
 
-Next: controllers and keyboard input, audio, then cores and content.
+Next: audio, then cores and content.
 
 ## Running it today
 
@@ -39,7 +40,8 @@ Next: controllers and keyboard input, audio, then cores and content.
    uses Direct3D 11):
    `HEMATITE_DEVICE_FAMILY=Windows.Desktop hematite run RetroArch-msvc2019-UWP_x64.appx`
 
-The menu draws; there's no sound or input yet.
+The menu draws and responds to the keyboard and gamepads; there's no sound
+yet.
 
 ## What's missing, by area
 

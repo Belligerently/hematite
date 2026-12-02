@@ -126,9 +126,9 @@ is available.
    - **Direct3D 11 → Vulkan:** device, swap chain and render-target clear
      first, then buffers, textures, shaders (DXBC to SPIR-V) and draws.
      DXVK's design (zlib-licensed) is the reference.
-7. **Input and audio.** `Windows.Gaming.Input`/XInput mapped to Linux
-   gamepads, keyboard and mouse through CoreWindow; XAudio2 and WASAPI to
-   PipeWire. Sockets (`WS2_32`, 25 for RetroArch) map almost directly onto
+7. **Input and audio.** Done: keyboard through `CoreWindow` and XInput on
+   Linux gamepads (evdev). Left: mouse/pointer events, rumble,
+   `Windows.Gaming.Input`; XAudio2 and WASAPI to PipeWire. Sockets (`WS2_32`, 25 for RetroArch) map almost directly onto
    Linux.
 
 Milestone check: a sample that clears the screen to a color in response to

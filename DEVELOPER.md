@@ -133,7 +133,7 @@ Most work on Hematite is implementing functions titles import. The loop is:
    | UWP app model: `CoreApplication`, views, `CoreWindow`, dispatcher, display info | `appmodel.rs` |
    | The host window behind `CoreWindow` (winit) | `window.rs` |
    | `IAsyncAction`, string collections | `asyncop.rs`, `collections.rs` |
-   | XInput | `input.rs` |
+   | Keyboard mapping, gamepads (evdev), XInput | `keys.rs`, `gamepad.rs`, `input.rs` |
    | GL ES and EGL on the host (for ANGLE), generated wrappers | `gles.rs`, `gles_gen.rs` (`tools/gen_gles.py`) |
    | DXGI/D3D11 entry points before Direct3D, XAudio2 | `graphics.rs`, `audio.rs` |
    | MSVC C++ exceptions (`_CxxThrowException`, `__CxxFrameHandler3`) | `cxx.rs` |

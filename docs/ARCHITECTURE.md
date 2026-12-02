@@ -399,6 +399,26 @@ step ends `Run` with its HRESULT, as on Windows.
 `HEMATITE_TRACE_WINRT=1` logs every activation, `QueryInterface`,
 `RunAsync` and async completion.
 
+### Input (`keys.rs`, `gamepad.rs`, `input.rs`)
+
+- **Keyboard:** window key events become Windows virtual-key codes and
+  set-1 scan codes (`keys.rs`). Each press is delivered the Windows way:
+  the dispatcher's `AcceleratorKeyActivated` first, then the window's
+  `KeyDown`/`KeyUp` unless it was handled, plus `CharacterReceived` for
+  typed text. `CoreWindow::GetKeyState`/`GetAsyncKeyState` read the same
+  key table.
+- **Gamepads** come straight from Linux evdev (`gamepad.rs`):
+  `/dev/input/event*` devices with gamepad buttons, rescanned every two
+  seconds and read without blocking when a title polls XInput. The mapping
+  follows the xpad driver's Xbox layout; sticks and triggers are scaled
+  from each device's ranges (Y axes flipped), and the d-pad comes from hat
+  axes or d-pad buttons. Up to four controllers are XInput users 0-3.
+  Rumble and battery levels aren't real yet.
+- **Scripted input:** `HEMATITE_INPUT="2500:Down,3000:Enter"` plays key
+  presses (milliseconds after the window opened). With
+  `HEMATITE_SCREENSHOT` it gives repeatable checks without a person at the
+  keyboard.
+
 ### Graphics (`gles.rs`, `graphics.rs`)
 
 **GL ES passthrough.** Titles that ship ANGLE (`libEGL.dll`,
@@ -427,8 +447,9 @@ and `D3D11CreateDevice` and swap chains report `DXGI_ERROR_UNSUPPORTED`:
 what Windows says without a usable GPU. `XAudio2Create` reports no audio
 device. Titles handle both and carry on.
 
-`HEMATITE_SCREENSHOT=frame.ppm` saves the frame a GL title presents after
-about three seconds (read back from its own surface).
+`HEMATITE_SCREENSHOT=frame.ppm` saves the frame a GL title presents three
+seconds (or `HEMATITE_SCREENSHOT_MS`) after its first one, read back from
+its own surface, and prints the frame rate so far.
 
 ### Paths
 
@@ -480,8 +501,8 @@ title runs, it can do anything your user account can.
   exception, so titles can't catch their own crashes yet.
 - SEH epilogue detection is missing, which only matters for asynchronous
   exceptions. `longjmp` doesn't run unwind handlers.
-- No Direct3D, audio or input yet (XInput reports no controllers); GL ES
-  titles render.
+- No Direct3D or audio yet; GL ES titles render. No mouse/pointer input,
+  rumble or battery levels.
 - Guest DLLs are never unloaded, and there's no `DLL_PROCESS_DETACH` or
   `DLL_THREAD_DETACH` yet.
 - Code-page conversion handles UTF-8 and Latin-1 only.

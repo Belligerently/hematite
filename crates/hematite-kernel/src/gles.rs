@@ -485,15 +485,37 @@ unsafe extern "win64" fn eglQueryContext(dpy: EGLDisplay, ctx: EGLContext, attr:
         .map_or(0, |f| f(dpy, ctx, attr, value))
 }
 
-/// `HEMATITE_SCREENSHOT=path.ppm`: save the frame presented after a few
-/// seconds (frame 180), read back from GL, then keep running. For checking
-/// what a title draws; it only ever captures the title's own surface.
+/// `HEMATITE_SCREENSHOT=path.ppm`: save the first frame presented 3 s (or
+/// `HEMATITE_SCREENSHOT_MS`) after the first one, read back from GL, then
+/// keep running. For checking what a title draws; it only captures the
+/// title's own surface. Also reports the frame rate so far.
 unsafe fn maybe_screenshot(dpy: EGLDisplay, surface: EGLSurface) {
+    static FIRST: OnceLock<std::time::Instant> = OnceLock::new();
     static FRAMES: AtomicUsize = AtomicUsize::new(0);
-    let n = FRAMES.fetch_add(1, Ordering::Relaxed);
-    if n != 180 {
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let first = *FIRST.get_or_init(std::time::Instant::now);
+    let frames = FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
+    if DONE.load(Ordering::Relaxed) {
         return;
     }
+    if std::env::var_os("HEMATITE_SCREENSHOT").is_none() {
+        DONE.store(true, Ordering::Relaxed);
+        return;
+    }
+    let after = std::env::var("HEMATITE_SCREENSHOT_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(3000u64);
+    let elapsed = first.elapsed();
+    if elapsed < std::time::Duration::from_millis(after) {
+        return;
+    }
+    DONE.store(true, Ordering::Relaxed);
+    eprintln!(
+        "hematite: {frames} frames in {:.1} s ({:.0} fps)",
+        elapsed.as_secs_f64(),
+        frames as f64 / elapsed.as_secs_f64()
+    );
     let Ok(path) = std::env::var("HEMATITE_SCREENSHOT") else {
         return;
     };
