@@ -320,8 +320,24 @@ through `__CxxFrameHandler3`:
   destroys the object it was handling, unless it's that same object
   rethrown or an enclosing catch still uses it.
 
-`__CxxFrameHandler4` (MSVC 2019's compressed tables) isn't implemented yet:
-Clang can't produce it, so it has no test program yet.
+`__CxxFrameHandler4` (FH4, MSVC 2019's default) carries the same
+information in compressed form and shares the code above:
+
+- Integers are variable-length (the low bits of the first byte give the
+  length), and most addresses are RVAs or offsets from the function start.
+- Unwind entries are chained by backward byte offsets, which are decoded
+  into parent state indices.
+- Every catch funclet has its own descriptor, flagged "is catch", with the
+  offset where the parent frame pointer is saved. A catch entry can list
+  one or two continuation addresses, and with two the funclet's return
+  value picks one.
+- FH4 frames have no unwind-help slot. While a catch block runs, the
+  catching frame's states come from the running-catch list instead: the
+  try's catch level for the search phase, its first state for unwinding.
+
+Wine's handler4.c was the format reference, checked against the 680 FH4
+functions in RetroArch's executable. No open-source compiler emits FH4, so
+unit tests cover the decoder and RetroArch covers the rest.
 
 `ExitThread` (and `_endthreadex`) leave guest code from any depth through a
 small trampoline (`hematite_guest_call`) that saved the host registers when
@@ -369,8 +385,7 @@ title runs, it can do anything your user account can.
 
 ## Known gaps
 
-- No `__CxxFrameHandler4` yet (MSVC 2019+ builds), and no hardware
-  exceptions: an access violation is a Linux `SIGSEGV`, not an SEH
+- No hardware exceptions: an access violation is a Linux `SIGSEGV`, not an SEH
   exception, so titles can't catch their own crashes yet.
 - SEH epilogue detection is missing, which only matters for asynchronous
   exceptions. `longjmp` doesn't run unwind handlers.

@@ -77,8 +77,8 @@ it with Direct3D 11 and reads a controller.
 
 The order below comes from real targets: RetroArch's UWP build (see
 [compatibility/retroarch-uwp.md](compatibility/retroarch-uwp.md), 149/463
-imports at first, 349 now, stopping at `__CxxFrameHandler4` while handling
-the exception its first WinRT activation raises), plus a Visual Studio "DirectX 11 App (UWP)" template build once one
+imports at first, 350 now; it stops because its first WinRT class,
+`Windows.Storage.ApplicationData`, doesn't exist yet), plus a Visual Studio "DirectX 11 App (UWP)" template build once one
 is available.
 
 1. **WinRT core and the C++/CX runtime.** Done: `HSTRING`, `RoInitialize`,
@@ -92,10 +92,9 @@ is available.
 2. **MSVC C++ exceptions.** Done: `_CxxThrowException`,
    `__CxxFrameHandler3` with type matching, and the vcruntime helpers
    (`__std_exception_copy`/`destroy`, `__current_exception`, `type_info`
-   comparison, `_purecall`), tested with Clang-built programs. Left:
-   `__CxxFrameHandler4`, the compressed table format MSVC 2019+ emits by
-   default (RetroArch uses it). No open compiler emits FH4, so it'll be
-   checked against RetroArch itself.
+   comparison, `_purecall`), tested with Clang-built programs, and
+   `__CxxFrameHandler4` (MSVC 2019's compressed tables), checked against
+   RetroArch.
 
    Hardware exceptions (access violations, divide by zero) delivered from
    Linux signals into SEH come with it.

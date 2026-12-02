@@ -22,9 +22,10 @@ distributed by the libretro project. Hematite never redistributes it.
 | After guest DLL loading | 311 / 463 (67%) | Same. The shipped ANGLE DLLs (`libEGL`, `libGLESv2`) now load, link to the main image and run their `DllMain`. Their own imports are mostly D3D11/DXGI (140 missing in `libGLESv2`), which only matter once they're called. |
 | After MSVC C++ exceptions (FH3) | 318 / 463 (69%) | Same; only `__CxxFrameHandler4` is left in vcruntime. |
 | After the C++/CX runtime | 349 / 463 (75%) | `VCRUNTIME140_1_APP!__CxxFrameHandler4`. RetroArch now allocates its C++/CX objects and activates its first WinRT class, `Windows.Storage.ApplicationData` (the app's local, roaming and temp folders). That fails because no WinRT classes exist yet, and handling the resulting exception needs MSVC 2019's exception tables. It also calls `GetIBoxArrayVtable`, which still returns null. |
+| After `__CxxFrameHandler4` | 350 / 463 (76%) | No missing import is reached any more. The `Platform::Exception` from the failed `ApplicationData` activation is now thrown, matched through RetroArch's FH4 tables and caught by the C++/CX `main` wrapper, which ends the process with a fail-fast (`REGDB_E_CLASSNOTREG`), as on Windows when a class is missing. |
 
-Next: `__CxxFrameHandler4`, then `Windows.Storage.ApplicationData` (with
-the virtual file system) and the rest of the UWP app model.
+Next: `Windows.Storage.ApplicationData` (with the virtual file system), then
+the rest of the UWP app model.
 
 ## What's missing, by area
 
@@ -37,7 +38,7 @@ the virtual file system) and the rest of the UWP app model.
 | WinRT core (`api-ms-win-core-winrt*`, COM) | 15 → 1 | Done: `HSTRING` functions, `RoInitialize`, error reporting, `CoTaskMem*`. Left: `CoCreateFreeThreadedMarshaler`. |
 | Kernel (`api-ms-win-core-*`) | ~~30~~ 1 | Done: SList, condition variables, `InitOnceBegin/Complete`, `Find*File`, the `*FromApp` file functions, file mapping, time conversion, memory status. Left: `CoCreateFreeThreadedMarshaler` (WinRT). |
 | C runtime (`api-ms-win-crt-*`) | ~~25~~ 0 | Done: `strtok`, `*_s` variants, `strftime`/`mktime`/`localtime`, `sscanf`, `_lseek`, `wcstombs`/`mbstowcs`, `rand`... |
-| `VCRUNTIME140(_1)_APP` | ~~8~~ 1 | Done: `_CxxThrowException`, `__std_exception_copy/destroy`, `__current_exception*`, `_purecall`, `__intrinsic_setjmp`. Left: `__CxxFrameHandler4`, the compressed table format of MSVC 2019+ (`__CxxFrameHandler3` is done). |
+| `VCRUNTIME140(_1)_APP` | ~~8~~ 0 | Done: `_CxxThrowException`, `__CxxFrameHandler4` (and 3), `__std_exception_copy/destroy`, `__current_exception*`, `_purecall`, `__intrinsic_setjmp`. |
 | Graphics | 6 | `d3d11`, `dxgi`, `d3d12` (device creation), `D3DCompiler_47`. |
 | Audio / input | 3 | `XAudio2_9`, `XInputUap`. |
 

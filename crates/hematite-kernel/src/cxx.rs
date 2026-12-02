@@ -39,6 +39,7 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
     let f: usize = match name {
         "_CxxThrowException" => seh::cxx_throw_export(),
         "__CxxFrameHandler" | "__CxxFrameHandler2" | "__CxxFrameHandler3" => frame_handler3 as *const () as usize,
+        "__CxxFrameHandler4" => frame_handler4 as *const () as usize,
         "__current_exception" => current_exception as *const () as usize,
         "__current_exception_context" => current_exception_context as *const () as usize,
         "__uncaught_exception" => uncaught_exception as *const () as usize,
@@ -180,6 +181,10 @@ fn is_cxx(rec: &ExceptionRecord) -> bool {
 struct Caught {
     record: Box<ExceptionRecord>,
     context: Box<Context>,
+    /// FH4: the catching frame and its states while this catch runs.
+    state_frame: u64,
+    search_state: i32,
+    unwind_state: i32,
 }
 
 thread_local! {
@@ -290,11 +295,99 @@ mod param {
     pub const HANDLER: usize = 2;
     pub const ORIGINAL: usize = 3;
     pub const CONTEXT: usize = 4;
+    /// Unwind the catching frame down to this state (exclusive).
     pub const TARGET_STATE: usize = 5;
-    pub const HANDLER_TYPE: usize = 6;
+    pub const ADJECTIVES: usize = 6;
+    /// FH3: the frame's unwind-help slot (0 if none).
     pub const UNWIND_HELP: usize = 7;
     pub const CATCHABLE: usize = 8;
-    pub const COUNT: u32 = 9;
+    pub const CATCH_OFFSET: usize = 9;
+    /// FH4: continuation addresses (0 = use the funclet's return value).
+    pub const RET0: usize = 10;
+    pub const RET1: usize = 11;
+    /// FH4: the catching frame, and its search state while the catch runs.
+    pub const STATE_FRAME: usize = 12;
+    pub const SEARCH_STATE: usize = 13;
+    pub const COUNT: u32 = 14;
+}
+
+/// Everything needed to run one catch block.
+struct CatchPlan {
+    /// Establisher frame of the frame that catches (a funclet's own frame).
+    frame: u64,
+    /// The parent function's frame (what funclets receive).
+    parent: u64,
+    handler: u64,
+    adjectives: u32,
+    catch_offset: i32,
+    catchable: u64,
+    target_state: i32,
+    unwind_help: u64,
+    ret: [u64; 2],
+    /// FH4: while the catch runs, the catching frame searches from this state.
+    search_state: Option<i32>,
+}
+
+/// Start a consolidated unwind to `plan.frame` that runs the catch block.
+unsafe fn start_catch(rec: *mut ExceptionRecord, ctx: *mut Context, control_pc: u64, plan: CatchPlan) -> ! {
+    let mut unwind = ExceptionRecord {
+        code: STATUS_UNWIND_CONSOLIDATE,
+        flags: EXCEPTION_NONCONTINUABLE,
+        record: rec,
+        address: (*rec).address,
+        nparams: param::COUNT,
+        info: [0; 15],
+    };
+    let i = &mut unwind.info;
+    i[param::CALLBACK] = call_catch_block as *const () as u64;
+    i[param::PARENT_FRAME] = plan.parent;
+    i[param::HANDLER] = plan.handler;
+    i[param::ORIGINAL] = rec as u64;
+    i[param::CONTEXT] = ctx as u64;
+    i[param::TARGET_STATE] = plan.target_state as i64 as u64;
+    i[param::ADJECTIVES] = plan.adjectives as u64;
+    i[param::UNWIND_HELP] = plan.unwind_help;
+    i[param::CATCHABLE] = plan.catchable;
+    i[param::CATCH_OFFSET] = plan.catch_offset as i64 as u64;
+    i[param::RET0] = plan.ret[0];
+    i[param::RET1] = plan.ret[1];
+    if let Some(s) = plan.search_state {
+        i[param::STATE_FRAME] = plan.frame;
+        i[param::SEARCH_STATE] = s as i64 as u64;
+    }
+    let start = seh::innermost_resume().unwrap_or(*ctx);
+    seh::unwind_to(start, plan.frame, control_pc, &mut unwind, 0)
+}
+
+/// While a catch block runs, the state its frame is in for the search
+/// phase (FH4 frames keep no unwind-help slot): `None` if no catch of
+/// that frame is running.
+fn running_catch_state(frame: u64, unwinding: bool) -> Option<i32> {
+    CAUGHT.with(|c| {
+        c.borrow()
+            .iter()
+            .rev()
+            .find(|e| e.state_frame == frame && frame != 0)
+            .map(|e| if unwinding { e.unwind_state } else { e.search_state })
+    })
+}
+
+/// A catch funclet is being left by an exception: abandon the exception it
+/// was handling, unless that same object is the one now in flight
+/// (rethrown).
+unsafe fn abandon_catch(rec: &ExceptionRecord) {
+    let in_flight = if is_our_consolidation(rec) {
+        let orig = &*(rec.info[param::ORIGINAL] as *const ExceptionRecord);
+        is_cxx(orig).then(|| orig.info[1])
+    } else {
+        is_cxx(rec).then(|| rec.info[1])
+    };
+    if let Some(entry) = CAUGHT.with(|c| c.borrow_mut().pop()) {
+        update_current();
+        if in_flight != Some(entry.record.info[1]) {
+            destroy_if_unused(&entry.record);
+        }
+    }
 }
 
 fn is_our_consolidation(rec: &ExceptionRecord) -> bool {
@@ -482,18 +575,7 @@ pub(crate) unsafe extern "win64" fn frame_handler3(
             // abandon the exception it was handling (unless that's the one
             // now in flight, i.e. it was rethrown).
             unwind_states(&fi, base, parent, state, enclosing_state(&fi, base, &tb));
-            let in_flight = if is_our_consolidation(rec_ref) {
-                let orig = &*(rec_ref.info[param::ORIGINAL] as *const ExceptionRecord);
-                is_cxx(orig).then(|| orig.info[1])
-            } else {
-                is_cxx(rec_ref).then(|| rec_ref.info[1])
-            };
-            if let Some(entry) = CAUGHT.with(|c| c.borrow_mut().pop()) {
-                update_current();
-                if in_flight != Some(entry.record.info[1]) {
-                    destroy_if_unused(&entry.record);
-                }
-            }
+            abandon_catch(rec_ref);
         } else {
             unwind_states(&fi, base, parent, state, -1);
         }
@@ -512,8 +594,7 @@ pub(crate) unsafe extern "win64" fn frame_handler3(
             continue;
         }
         for j in 0..tb.n_catches.max(0) as u64 {
-            let ht_addr = base + tb.handlers as u64 + j * 20;
-            let ht: HandlerType = rd(ht_addr);
+            let ht: HandlerType = rd(base + tb.handlers as u64 + j * 20);
             let Some(ct) = match_handler(&ht, base, rec_ref) else {
                 continue;
             };
@@ -522,25 +603,19 @@ pub(crate) unsafe extern "win64" fn frame_handler3(
             } else {
                 0
             };
-            let mut unwind = ExceptionRecord {
-                code: STATUS_UNWIND_CONSOLIDATE,
-                flags: EXCEPTION_NONCONTINUABLE,
-                record: rec,
-                address: rec_ref.address,
-                nparams: param::COUNT,
-                info: [0; 15],
+            let plan = CatchPlan {
+                frame,
+                parent,
+                handler: base + ht.handler as u64,
+                adjectives: ht.adjectives,
+                catch_offset: ht.disp_catch_obj,
+                catchable: ct,
+                target_state: enclosing_state(&fi, base, &tb),
+                unwind_help: help,
+                ret: [0; 2],
+                search_state: None,
             };
-            unwind.info[param::CALLBACK] = call_catch_block as *const () as u64;
-            unwind.info[param::PARENT_FRAME] = parent;
-            unwind.info[param::HANDLER] = base + ht.handler as u64;
-            unwind.info[param::ORIGINAL] = rec as u64;
-            unwind.info[param::CONTEXT] = ctx as u64;
-            unwind.info[param::TARGET_STATE] = enclosing_state(&fi, base, &tb) as i64 as u64;
-            unwind.info[param::HANDLER_TYPE] = ht_addr;
-            unwind.info[param::UNWIND_HELP] = help;
-            unwind.info[param::CATCHABLE] = ct;
-            let start = seh::innermost_resume().unwrap_or(*ctx);
-            seh::unwind_to(start, frame, disp.control_pc, &mut unwind, 0);
+            start_catch(rec, ctx, disp.control_pc, plan);
         }
     }
     DISPOSITION_CONTINUE_SEARCH
@@ -551,14 +626,28 @@ unsafe extern "win64" fn call_catch_block(rec: *mut ExceptionRecord) -> u64 {
     let rec = &*rec;
     let orig = &*(rec.info[param::ORIGINAL] as *const ExceptionRecord);
     let parent = rec.info[param::PARENT_FRAME];
-    let ht: HandlerType = rd(rec.info[param::HANDLER_TYPE]);
+    let ht = HandlerType {
+        adjectives: rec.info[param::ADJECTIVES] as u32,
+        type_desc: 0,
+        disp_catch_obj: rec.info[param::CATCH_OFFSET] as i32,
+        handler: 0,
+        disp_frame: 0,
+    };
     build_catch_object(parent, &ht, rec.info[param::CATCHABLE], orig);
 
     let mut record = Box::new(std::ptr::read(orig));
     record.record = std::ptr::null_mut();
     let context = Box::new(*(rec.info[param::CONTEXT] as *const Context));
     let object = if is_cxx(orig) { orig.info[1] } else { 0 };
-    CAUGHT.with(|c| c.borrow_mut().push(Caught { record, context }));
+    CAUGHT.with(|c| {
+        c.borrow_mut().push(Caught {
+            record,
+            context,
+            state_frame: rec.info[param::STATE_FRAME],
+            search_state: rec.info[param::SEARCH_STATE] as i32,
+            unwind_state: rec.info[param::TARGET_STATE] as i32,
+        })
+    });
     update_current();
     if is_cxx(orig) {
         UNCAUGHT.with(|u| u.set((u.get() - 1).max(0)));
@@ -568,17 +657,373 @@ unsafe extern "win64" fn call_catch_block(rec: *mut ExceptionRecord) -> u64 {
     if help != 0 {
         *(help as *mut i64) = rec.info[param::TARGET_STATE] as i64;
     }
-    let handler: unsafe extern "win64" fn(u64, u64) -> u64 = std::mem::transmute(rec.info[param::HANDLER]);
-    let continuation = handler(object, parent);
+    // Catch funclets take the parent frame in RDX (and flags in R8, as
+    // vcruntime passes them); they return the continuation address, or
+    // with FH4 possibly which of two listed continuations to use.
+    let handler: unsafe extern "win64" fn(u64, u64, u64) -> u64 = std::mem::transmute(rec.info[param::HANDLER]);
+    let ret = handler(object, parent, 0x100);
     if help != 0 {
         *(help as *mut i64) = -2;
     }
+    let continuation = match (rec.info[param::RET0], rec.info[param::RET1]) {
+        (r0, r1) if r1 != 0 => {
+            if ret > 1 {
+                eprintln!("hematite: catch block returned an invalid continuation index {ret}");
+                crate::crt::stdio::flush_all();
+                std::process::exit(3)
+            }
+            [r0, r1][ret as usize]
+        }
+        (r0, _) if r0 != 0 => r0,
+        _ => ret,
+    };
 
     if let Some(entry) = CAUGHT.with(|c| c.borrow_mut().pop()) {
         update_current();
         destroy_if_unused(&entry.record);
     }
     continuation
+}
+
+// ------------------------------------------------------------------ __CxxFrameHandler4
+
+// MSVC 2019+ ("FH4") encodes the same information as FH3 far more compactly:
+// variable-length integers, unwind entries chained by backward byte
+// offsets, and a descriptor per catch funclet. Layouts follow Wine's
+// handler4.c as a reference and were checked against RetroArch's tables.
+
+const FH4_IS_CATCH: u8 = 0x01;
+const FH4_SEPARATED: u8 = 0x02;
+const FH4_BBT: u8 = 0x04;
+const FH4_UNWIND_MAP: u8 = 0x08;
+const FH4_TRY_MAP: u8 = 0x10;
+const FH4_EHS: u8 = 0x20;
+const FH4_NO_EXCEPT: u8 = 0x40;
+
+const STATUS_LONGJUMP: u32 = 0x8000_0026;
+
+/// Reads FH4's compressed fields.
+struct Reader(u64);
+
+impl Reader {
+    unsafe fn byte(&mut self) -> u8 {
+        let b = rd::<u8>(self.0);
+        self.0 += 1;
+        b
+    }
+    unsafe fn rva(&mut self) -> u32 {
+        let v = rd::<u32>(self.0);
+        self.0 += 4;
+        v
+    }
+    /// Little-endian integer whose low bits give its length: `0` = 1 byte,
+    /// `01` = 2, `011` = 3, `0111` = 4, `1111` = a full u32 follows.
+    unsafe fn uint(&mut self) -> u32 {
+        let b = |i: u64| rd::<u8>(self.0 + i) as u32;
+        let b0 = b(0);
+        let (v, len) = if b0 & 1 == 0 {
+            (b0 >> 1, 1)
+        } else if b0 & 3 == 1 {
+            ((b0 >> 2) | (b(1) << 6), 2)
+        } else if b0 & 7 == 3 {
+            ((b0 >> 3) | (b(1) << 5) | (b(2) << 13), 3)
+        } else if b0 & 15 == 7 {
+            ((b0 >> 4) | (b(1) << 4) | (b(2) << 12) | (b(3) << 20), 4)
+        } else {
+            (rd::<u32>(self.0 + 1), 5)
+        };
+        self.0 += len;
+        v
+    }
+}
+
+struct FuncInfo4 {
+    header: u8,
+    unwind_map: u32,
+    try_map: u32,
+    ip_map: u32,
+    /// Catch funclets: where the parent frame pointer is saved.
+    frame: u32,
+}
+
+/// Parse the descriptor at `addr` for the function starting at `func_rva`.
+unsafe fn func_info4(base: u64, addr: u64, func_rva: u32) -> Option<FuncInfo4> {
+    let mut r = Reader(addr);
+    let header = r.byte();
+    if header & !(FH4_IS_CATCH | FH4_SEPARATED | FH4_BBT | FH4_UNWIND_MAP | FH4_TRY_MAP | FH4_EHS | FH4_NO_EXCEPT) != 0
+    {
+        return None;
+    }
+    if header & FH4_BBT != 0 {
+        r.uint();
+    }
+    let unwind_map = if header & FH4_UNWIND_MAP != 0 { r.rva() } else { 0 };
+    let try_map = if header & FH4_TRY_MAP != 0 { r.rva() } else { 0 };
+    let mut ip_map = r.rva();
+    if header & FH4_SEPARATED != 0 {
+        // A table of (function RVA, IP map RVA) for the separated pieces.
+        let mut t = Reader(base + ip_map as u64);
+        let n = t.uint();
+        ip_map = 0;
+        for _ in 0..n {
+            let (f, m) = (t.rva(), t.rva());
+            if f == func_rva {
+                ip_map = m;
+            }
+        }
+        if ip_map == 0 {
+            return None;
+        }
+    }
+    let frame = if header & FH4_IS_CATCH != 0 { r.uint() } else { 0 };
+    Some(FuncInfo4 {
+        header,
+        unwind_map,
+        try_map,
+        ip_map,
+        frame,
+    })
+}
+
+/// One unwind map entry; `prev` is the parent state (an entry index).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Unwind4 {
+    kind: u32,
+    prev: i32,
+    action: u32,
+    object: u32,
+}
+
+const UNWIND4_NONE: u32 = 0;
+const UNWIND4_DTOR_OBJECT: u32 = 1;
+const UNWIND4_DTOR_POINTER: u32 = 2;
+const UNWIND4_FUNCTION: u32 = 3;
+
+unsafe fn unwind_map4(addr: u64) -> Vec<Unwind4> {
+    let mut r = Reader(addr);
+    let n = r.uint();
+    let mut starts = Vec::with_capacity(n as usize);
+    let mut entries = Vec::with_capacity(n as usize);
+    for _ in 0..n {
+        let start = r.0;
+        let tf = r.uint();
+        let kind = tf & 3;
+        // Back-offset to the parent entry; pointing before the first entry
+        // (at the count) means state -1.
+        let target = start - (tf >> 2) as u64;
+        let prev = starts.iter().position(|&s| s == target).map_or(-1, |i| i as i32);
+        let (action, object) = match kind {
+            UNWIND4_DTOR_OBJECT | UNWIND4_DTOR_POINTER => (r.rva(), r.uint()),
+            UNWIND4_FUNCTION => (r.rva(), 0),
+            _ => (0, 0),
+        };
+        starts.push(start);
+        entries.push(Unwind4 {
+            kind,
+            prev,
+            action,
+            object,
+        });
+    }
+    entries
+}
+
+/// Run cleanups from state `from` down to (not including) `to`.
+unsafe fn unwind_states4(map: &[Unwind4], base: u64, frame: u64, from: i32, to: i32) {
+    let mut s = from;
+    while s > to && (s as usize) < map.len() {
+        let e = map[s as usize];
+        s = e.prev;
+        if e.action == 0 || e.kind == UNWIND4_NONE {
+            continue;
+        }
+        let object = match e.kind {
+            UNWIND4_DTOR_OBJECT => frame + e.object as u64,
+            UNWIND4_DTOR_POINTER => rd::<u64>(frame + e.object as u64),
+            _ => frame,
+        };
+        let cleanup: unsafe extern "win64" fn(u64, u64) = std::mem::transmute(base + e.action as u64);
+        cleanup(object, frame);
+    }
+}
+
+/// The state at `pc` from an IP map of (delta, state + 1) pairs counted from
+/// the function start.
+unsafe fn state4(base: u64, ip_map: u32, func_rva: u32, pc: u64) -> i32 {
+    let mut r = Reader(base + ip_map as u64);
+    let n = r.uint();
+    let mut ip = base + func_rva as u64;
+    let mut state = -1;
+    for _ in 0..n {
+        ip += r.uint() as u64;
+        let s = r.uint() as i32 - 1;
+        if pc < ip {
+            break;
+        }
+        state = s;
+    }
+    state
+}
+
+struct Catch4 {
+    adjectives: u32,
+    type_desc: u32,
+    offset: i32,
+    handler: u32,
+    ret: [u64; 2],
+}
+
+struct Try4 {
+    low: i32,
+    high: i32,
+    catch_level: i32,
+    catches: Vec<Catch4>,
+}
+
+unsafe fn try_map4(base: u64, addr: u64, func_rva: u32) -> Vec<Try4> {
+    let mut r = Reader(addr);
+    let n = r.uint();
+    let mut tries = Vec::with_capacity(n as usize);
+    for _ in 0..n {
+        let low = r.uint() as i32;
+        let high = r.uint() as i32;
+        let catch_level = r.uint() as i32;
+        let list = r.rva();
+        let mut catches = Vec::new();
+        if list != 0 {
+            let mut c = Reader(base + list as u64);
+            for _ in 0..c.uint() {
+                let h = c.byte();
+                let adjectives = if h & 0x01 != 0 { c.uint() } else { 0 };
+                let type_desc = if h & 0x02 != 0 { c.rva() } else { 0 };
+                let offset = if h & 0x04 != 0 { c.uint() as i32 } else { 0 };
+                let handler = c.rva();
+                let count = match h & 0x30 {
+                    0x10 => 1,
+                    0x20 => 2,
+                    _ => 0,
+                };
+                let mut ret = [0u64; 2];
+                for slot in ret.iter_mut().take(count) {
+                    // Separated: full RVAs; otherwise offsets from the function.
+                    let rva = if h & 0x08 != 0 { c.rva() } else { c.uint() + func_rva };
+                    *slot = base + rva as u64;
+                }
+                catches.push(Catch4 {
+                    adjectives,
+                    type_desc,
+                    offset,
+                    handler,
+                    ret,
+                });
+            }
+        }
+        tries.push(Try4 {
+            low,
+            high,
+            catch_level,
+            catches,
+        });
+    }
+    tries
+}
+
+/// `__CxxFrameHandler4`.
+pub(crate) unsafe extern "win64" fn frame_handler4(
+    rec: *mut ExceptionRecord,
+    frame: u64,
+    ctx: *mut Context,
+    disp: *mut DispatcherContext,
+) -> u32 {
+    let rec_ref = &mut *rec;
+    let disp = &mut *disp;
+    if disp.function_entry.is_null() {
+        return DISPOSITION_CONTINUE_SEARCH;
+    }
+    let base = disp.image_base;
+    let func_rva = (*disp.function_entry).begin;
+    let Some(fi) = func_info4(base, base + rd::<u32>(disp.handler_data as u64) as u64, func_rva) else {
+        return DISPOSITION_CONTINUE_SEARCH;
+    };
+    let is_catch = fi.header & FH4_IS_CATCH != 0;
+    // Catch funclets work on the parent function's frame.
+    let parent = if is_catch {
+        rd::<u64>(frame + fi.frame as u64)
+    } else {
+        frame
+    };
+    if fi.header & FH4_EHS != 0
+        && !is_cxx(rec_ref)
+        && rec_ref.code != STATUS_UNWIND_CONSOLIDATE
+        && rec_ref.code != STATUS_LONGJUMP
+    {
+        return DISPOSITION_CONTINUE_SEARCH;
+    }
+    let unwinding = rec_ref.flags & (EXCEPTION_UNWINDING | EXCEPTION_EXIT_UNWIND) != 0;
+    let state = (!is_catch)
+        .then(|| running_catch_state(frame, unwinding))
+        .flatten()
+        .unwrap_or_else(|| state4(base, fi.ip_map, func_rva, disp.control_pc));
+
+    if unwinding {
+        let map = if fi.unwind_map != 0 {
+            unwind_map4(base + fi.unwind_map as u64)
+        } else {
+            Vec::new()
+        };
+        let target = rec_ref.flags & EXCEPTION_TARGET_UNWIND != 0;
+        let to = if target && is_our_consolidation(rec_ref) {
+            rec_ref.info[param::TARGET_STATE] as i32
+        } else if target && rec_ref.code == STATUS_LONGJUMP {
+            state4(base, fi.ip_map, func_rva, disp.target_ip)
+        } else {
+            -1
+        };
+        unwind_states4(&map, base, parent, state, to);
+        if !target && is_catch {
+            abandon_catch(rec_ref);
+        }
+        return DISPOSITION_CONTINUE_SEARCH;
+    }
+
+    if fi.header & FH4_TRY_MAP != 0 {
+        for tb in try_map4(base, base + fi.try_map as u64, func_rva) {
+            if state < tb.low || state > tb.high {
+                continue;
+            }
+            for c in &tb.catches {
+                let ht = HandlerType {
+                    adjectives: c.adjectives,
+                    type_desc: c.type_desc,
+                    disp_catch_obj: c.offset,
+                    handler: c.handler,
+                    disp_frame: 0,
+                };
+                let Some(ct) = match_handler(&ht, base, rec_ref) else {
+                    continue;
+                };
+                let plan = CatchPlan {
+                    frame,
+                    parent,
+                    handler: base + c.handler as u64,
+                    adjectives: c.adjectives,
+                    catch_offset: c.offset,
+                    catchable: ct,
+                    target_state: tb.low,
+                    unwind_help: 0,
+                    ret: c.ret,
+                    search_state: (!is_catch).then_some(tb.catch_level),
+                };
+                start_catch(rec, ctx, disp.control_pc, plan);
+            }
+        }
+    }
+    if fi.header & FH4_NO_EXCEPT != 0 && !is_catch && is_cxx(rec_ref) {
+        eprintln!("hematite: a C++ exception left a noexcept function; terminating");
+        crate::crt::stdio::flush_all();
+        std::process::exit(3)
+    }
+    DISPOSITION_CONTINUE_SEARCH
 }
 
 // ------------------------------------------------------------------ smaller vcruntime exports
@@ -674,4 +1119,87 @@ extern "win64" fn purecall() -> ! {
     eprintln!("hematite: guest called a pure virtual function");
     crate::crt::stdio::flush_all();
     std::process::exit(3)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Encode like MSVC: the shortest form that fits.
+    fn enc(v: u32) -> Vec<u8> {
+        match v {
+            0..0x80 => vec![(v << 1) as u8],
+            0x80..0x4000 => vec![((v << 2) | 1) as u8, (v >> 6) as u8],
+            0x4000..0x20_0000 => vec![((v << 3) | 3) as u8, (v >> 5) as u8, (v >> 13) as u8],
+            0x20_0000..0x1000_0000 => vec![((v << 4) | 7) as u8, (v >> 4) as u8, (v >> 12) as u8, (v >> 20) as u8],
+            _ => {
+                let mut b = vec![0x0f];
+                b.extend_from_slice(&v.to_le_bytes());
+                b
+            }
+        }
+    }
+
+    #[test]
+    fn fh4_integers_round_trip() {
+        for v in [
+            0,
+            1,
+            0x7f,
+            0x80,
+            0x3fff,
+            0x4000,
+            0x1f_ffff,
+            0x20_0000,
+            0xfff_ffff,
+            0x1000_0000,
+            u32::MAX,
+        ] {
+            let b = enc(v);
+            let mut r = Reader(b.as_ptr() as u64);
+            assert_eq!(unsafe { r.uint() }, v, "value {v:#x}");
+            assert_eq!(r.0, b.as_ptr() as u64 + b.len() as u64, "length of {v:#x}");
+        }
+    }
+
+    #[test]
+    fn fh4_unwind_chain_and_ip_map() {
+        // Three entries: 0 (parent -1), 1 -> 0, 2 -> -1; offsets are byte
+        // distances back from each entry's start.
+        let mut m = enc(3);
+        let e0 = m.len();
+        m.extend(enc(((e0 as u32) << 2) | UNWIND4_FUNCTION)); // back to the count: -1
+        m.extend_from_slice(&0x1000u32.to_le_bytes());
+        let e1 = m.len();
+        m.extend(enc((((e1 - e0) as u32) << 2) | UNWIND4_DTOR_OBJECT));
+        m.extend_from_slice(&0x2000u32.to_le_bytes());
+        m.extend(enc(0x28));
+        let e2 = m.len();
+        m.extend(enc(((e2 as u32) << 2) | UNWIND4_NONE));
+        let map = unsafe { unwind_map4(m.as_ptr() as u64) };
+        assert_eq!(map.iter().map(|e| e.prev).collect::<Vec<_>>(), [-1, 0, -1]);
+        assert_eq!(
+            map[1],
+            Unwind4 {
+                kind: UNWIND4_DTOR_OBJECT,
+                prev: 0,
+                action: 0x2000,
+                object: 0x28
+            }
+        );
+
+        // IP map relative to a function at RVA 0x100: state -1 until +0x10,
+        // 0 until +0x30, then 2.
+        let mut ip = enc(3);
+        for (delta, state) in [(0u32, 0u32), (0x10, 1), (0x20, 3)] {
+            ip.extend(enc(delta));
+            ip.extend(enc(state));
+        }
+        let base = ip.as_ptr() as u64 - 0x40;
+        let at = |off: u64| unsafe { state4(base, 0x40, 0x100, base + 0x100 + off) };
+        assert_eq!(
+            (at(0), at(0xf), at(0x10), at(0x2f), at(0x30), at(0x100)),
+            (-1, -1, 0, 0, 2, 2)
+        );
+    }
 }
