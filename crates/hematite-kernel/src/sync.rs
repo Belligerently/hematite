@@ -566,7 +566,7 @@ fn condvar(addr: usize) -> std::sync::Arc<CondVar> {
 const ERROR_TIMEOUT: u32 = 1460;
 
 /// Shared sleep: release `lock` (a critical section or SRW lock address), wait, re-acquire.
-fn condvar_sleep(cv_addr: usize, lock: usize, ms: u32) -> BOOL {
+pub(crate) fn condvar_sleep(cv_addr: usize, lock: usize, ms: u32) -> BOOL {
     let cv = condvar(cv_addr);
     let mut gen = cv.generation.lock().unwrap_or_else(|e| e.into_inner());
     let start = *gen;
@@ -612,6 +612,17 @@ extern "win64" fn SleepConditionVariableCS(cv: usize, cs: usize, ms: u32) -> BOO
 extern "win64" fn SleepConditionVariableSRW(cv: usize, srw: usize, ms: u32, _flags: u32) -> BOOL {
     condvar_sleep(cv, srw, ms)
 }
+/// Wake one or all sleepers on the condition variable at `cv`.
+pub(crate) fn condvar_wake(cv: usize, all: bool) {
+    let c = condvar(cv);
+    *c.generation.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+    if all {
+        c.cv.notify_all();
+    } else {
+        c.cv.notify_one();
+    }
+}
+
 extern "win64" fn WakeConditionVariable(cv: usize) {
     let c = condvar(cv);
     *c.generation.lock().unwrap_or_else(|e| e.into_inner()) += 1;

@@ -75,6 +75,9 @@ runtime), plus a Visual Studio "DirectX 11 App (UWP)" template build once one
 is available.
 
 1. **WinRT core and the C++/CX runtime** (RetroArch's current stop).
+   Done so far: `HSTRING`, `RoInitialize`, error reporting,
+   `InitializeData`/`GetCmdArguments`. Next: `Platform::Details::Heap`
+   (`ref new`), then activation and ref counting.
    `HSTRING` (`WindowsCreateString` and friends), `RoInitialize`, `RoGetActivationFactory`, error reporting, `CoTaskMem*`,
    `IInspectable`/COM basics, then the C++/CX runtime exports
    (`vccorlib140_app`, 34 for RetroArch).

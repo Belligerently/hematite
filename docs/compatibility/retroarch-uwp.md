@@ -18,18 +18,20 @@ distributed by the libretro project. Hematite never redistributes it.
 |---|---:|---|
 | First inspection | 149 / 463 (32%) | `InitializeSListHead`, during CRT startup |
 | After the startup-gap pass | 204 / 463 (44%) | `vccorlib140_app!Platform::Details::InitializeData`: CRT startup completes and RetroArch's own C++/CX entry point runs |
+| After HSTRING, WinRT basics and `std::mutex` | 228 / 463 (49%) | `vccorlib140_app!Platform::Details::Heap::Allocate`: the allocator behind C++/CX `ref new` |
 
-The next wall is the C++/CX runtime and WinRT core (see below).
+Next: the C++/CX object runtime (`Heap::Allocate`, activation, ref counting),
+then MSVC C++ exceptions.
 
 ## What's missing, by area
 
 | Area | Missing | Notes |
 |---|---:|---|
-| `MSVCP140_APP` (C++ standard library) | 81 | iostreams, `std::` helpers and the Concurrency task runtime (PPL). Microsoft's runtime; Hematite needs its own implementation of these exports. |
+| `MSVCP140_APP` (C++ standard library) | 81 → 72 | iostreams, `std::` helpers and the Concurrency task runtime (PPL). Done: the C threading layer (`_Mtx_*`, `_Cnd_*`) and `_To_wide`. Left: C++ class members. Microsoft's STL is open source (Apache-2.0 WITH LLVM-exception), which documents behavior. |
 | `libGLESv2` / `libEGL` (ANGLE) | 83 | Shipped *inside* the package: ANGLE translates GL ES to Direct3D 11. Two options: load the shipped DLLs (requires D3D11), or implement EGL/GLES natively on the host's GL. The second is a big shortcut for RetroArch's GL drivers. |
-| `vccorlib140_app` (C++/CX runtime) | 34 | WinRT object model support for C++/CX code: ref counting, `Platform::String`, activation. |
+| `vccorlib140_app` (C++/CX runtime) | 34 → 32 | WinRT object model support for C++/CX code: ref counting, `Platform::String`, activation. Done: `InitializeData`, `GetCmdArguments`. |
 | `WS2_32` (sockets) | 25 | Maps closely onto Linux sockets (netplay, updater). |
-| WinRT core (`api-ms-win-core-winrt*`, COM) | 15 | `HSTRING` functions, `RoInitialize`, error reporting, `CoTaskMem*`. |
+| WinRT core (`api-ms-win-core-winrt*`, COM) | 15 → 1 | Done: `HSTRING` functions, `RoInitialize`, error reporting, `CoTaskMem*`. Left: `CoCreateFreeThreadedMarshaler`. |
 | Kernel (`api-ms-win-core-*`) | ~~30~~ 1 | Done: SList, condition variables, `InitOnceBegin/Complete`, `Find*File`, the `*FromApp` file functions, file mapping, time conversion, memory status. Left: `CoCreateFreeThreadedMarshaler` (WinRT). |
 | C runtime (`api-ms-win-crt-*`) | ~~25~~ 0 | Done: `strtok`, `*_s` variants, `strftime`/`mktime`/`localtime`, `sscanf`, `_lseek`, `wcstombs`/`mbstowcs`, `rand`... |
 | `VCRUNTIME140(_1)_APP` | 8 | MSVC C++ exceptions: `_CxxThrowException`, `__CxxFrameHandler4`, `__std_exception_copy/destroy`, `__current_exception*`, `_purecall`, `__intrinsic_setjmp`. |

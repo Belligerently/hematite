@@ -16,9 +16,11 @@ mod handles;
 mod kernel32;
 mod process;
 pub mod seh;
+mod stl;
 mod sync;
 mod sys;
 pub mod system;
+mod winrt;
 
 pub use crt::set_args;
 
@@ -37,6 +39,12 @@ pub fn dll_family(dll: &str) -> String {
     if stem == "msvcrt" || stem == "ucrtbase" || stem == "ucrtbased" || stem.starts_with("vcruntime140") {
         return "crt".into();
     }
+    if stem.starts_with("msvcp140") {
+        return "msvcp".into();
+    }
+    if stem.starts_with("vccorlib140") {
+        return "vccorlib".into();
+    }
     if stem.starts_with("api-ms-win-crt-") {
         return "crt".into();
     }
@@ -53,6 +61,8 @@ pub fn resolve(dll: &str, name: &str) -> Option<ExportAddr> {
     match dll_family(dll).as_str() {
         "kernel" => kernel32::resolve(name),
         "crt" => crt::resolve(name),
+        "vccorlib" => winrt::resolve_vccorlib(name),
+        "msvcp" => stl::resolve(name),
         _ => None,
     }
 }

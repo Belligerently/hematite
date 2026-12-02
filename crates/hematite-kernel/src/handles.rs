@@ -303,6 +303,13 @@ pub fn crit_reenter(addr: usize, count: u32) {
     s.1 = count.max(1);
 }
 
+/// Whether the calling thread holds the critical section at `addr`.
+pub fn crit_owned_by_current(addr: usize) -> bool {
+    let cs = crit(addr);
+    let s = cs.state.lock().unwrap_or_else(|e| e.into_inner());
+    s.0 == current_tid() && s.1 > 0
+}
+
 pub fn crit_leave(addr: usize) {
     let cs = crit(addr);
     let mut s = cs.state.lock().unwrap_or_else(|e| e.into_inner());

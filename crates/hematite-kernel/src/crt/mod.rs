@@ -412,6 +412,12 @@ fn argv() -> &'static Argv {
     })
 }
 
+/// (argc, wide argv) for other runtimes (C++/CX's GetCmdArguments).
+pub(crate) fn wide_argv() -> (i32, *mut *mut u16) {
+    let a = argv();
+    (a.argc, a.wargv)
+}
+
 static mut ARGC_VAR: i32 = 0;
 static mut ARGV_VAR: *mut *mut c_char = std::ptr::null_mut();
 static mut WARGV_VAR: *mut *mut u16 = std::ptr::null_mut();
