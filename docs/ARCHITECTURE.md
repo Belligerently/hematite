@@ -550,8 +550,11 @@ its own surface, and prints the frame rate so far.
 
 ### Paths
 
-Guest paths are converted by `host_path`: backslashes become slashes and a
-drive letter is dropped. Hematite hands out host paths in that form
+Guest paths are converted by `host_path`: backslashes become slashes, `C:`
+(or no drive) is the host's root, and `E:` is the **USB drive**: a host
+folder (`HEMATITE_USB_DRIVE`, default `~/.local/share/hematite/usb`) that
+titles see as removable storage, like a USB stick on an Xbox
+(`GetLogicalDrives` reports C and E, `GetDriveType` says E is removable). Hematite hands out host paths in that form
 (`C:\home\...`). Each title's app data lives in
 `$XDG_DATA_HOME/hematite/appdata/<package identity>/` (`LocalState`,
 `RoamingState`, `TempState`, `LocalCache`). A real virtual file system,

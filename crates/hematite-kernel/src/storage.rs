@@ -79,8 +79,33 @@ pub(crate) fn app_folder(kind: &str) -> PathBuf {
     dir
 }
 
-/// A host path as the guest sees it.
+/// The USB drive titles see as `E:\`, like a USB stick plugged into an
+/// Xbox: `HEMATITE_USB_DRIVE`, or `~/.local/share/hematite/usb` (created
+/// on first use).
+pub fn usb_drive() -> PathBuf {
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let dir = match std::env::var_os("HEMATITE_USB_DRIVE").filter(|v| !v.is_empty()) {
+            Some(d) => PathBuf::from(d),
+            None => default_usb_drive(),
+        };
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    })
+    .clone()
+}
+
+/// Where the USB drive lives unless set otherwise.
+pub fn default_usb_drive() -> PathBuf {
+    data_home().join("hematite/usb")
+}
+
+/// A host path as the guest sees it: on the USB drive (`E:`), or under
+/// `C:`, which is the host's root.
 pub(crate) fn guest_path(host: &Path) -> String {
+    if let Ok(rest) = host.strip_prefix(usb_drive()) {
+        return format!("E:\\{}", rest.display()).replace('/', "\\");
+    }
     format!("C:{}", host.display()).replace('/', "\\")
 }
 

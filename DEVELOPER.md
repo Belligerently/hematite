@@ -200,6 +200,7 @@ a plausible success value and leave a comment explaining why.
 | `HEMATITE_D3D11_STATS=1` | Print Vulkan submissions, render passes and other operations per frame every 120 frames |
 | `HEMATITE_DUMP_SHADERS=1` | Write each D3D11 shader's DXBC and translated SPIR-V to `hematite-shader-N.{dxbc,spv}` |
 | `HEMATITE_DLL_PATH=dir:dir` | More folders to search for guest DLLs (after the title's folder; mingw-w64's runtime folder is searched last) |
+| `HEMATITE_USB_DRIVE=/path` | The folder titles see as the USB drive `E:\\` (default `~/.local/share/hematite/usb`; the desktop app passes its setting) |
 | `HEMATITE_AUDIO=off` | Mix audio silently (no audio server needed); `run --mute` sets it |
 | `HEMATITE_SCREENSHOT=frame.ppm` | Save a GL title's frame 3 s after its first (`HEMATITE_SCREENSHOT_MS` to change), and print the frame rate |
 | `HEMATITE_INPUT="2500:Down,3000:click=600;330"` | Play input after the window opens (ms): key names, `move=x;y`, `click=x;y`, `wheel=n` (DIPs) |

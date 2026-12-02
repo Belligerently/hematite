@@ -86,6 +86,8 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
         GetTempPathA,
         GetTempPathW,
         GetLogicalDrives,
+        GetDriveTypeW,
+        GetDriveTypeA,
         CreateFileMappingW,
         CreateFileMappingFromApp,
         MapViewOfFile,
@@ -537,9 +539,31 @@ unsafe extern "win64" fn GetTempPathA(len: u32, buf: *mut u8) -> u32 {
     s.len() as u32
 }
 
-/// Only `C:` exists.
+/// `C:` (the host's root) and `E:` (the USB drive).
 extern "win64" fn GetLogicalDrives() -> u32 {
-    1 << 2
+    (1 << 2) | (1 << 4)
+}
+
+/// `DRIVE_REMOVABLE` (2) for the USB drive, `DRIVE_FIXED` (3) for `C:` or
+/// the current drive, `DRIVE_NO_ROOT_DIR` (1) for anything else.
+fn drive_type(root: &str) -> u32 {
+    match root.as_bytes().first().map(|c| c.to_ascii_uppercase()) {
+        None | Some(b'\\') | Some(b'/') | Some(b'C') => 3,
+        Some(b'E') => 2,
+        _ => 1,
+    }
+}
+
+unsafe extern "win64" fn GetDriveTypeW(root: *const u16) -> u32 {
+    drive_type(&if root.is_null() { String::new() } else { wstr(root) })
+}
+
+unsafe extern "win64" fn GetDriveTypeA(root: *const i8) -> u32 {
+    drive_type(&if root.is_null() {
+        String::new()
+    } else {
+        cstr(root).into_owned()
+    })
 }
 
 // ------------------------------------------------------------------ FindFirstFile / FindNextFile
@@ -927,5 +951,19 @@ mod tests {
         assert!(!wildcard("save?.dat", "save12.dat"));
         assert!(wildcard("a*b*c", "aXXbYYc"));
         assert!(!wildcard("*.txt", "notes.md"));
+    }
+
+    #[test]
+    fn usb_drive_is_e() {
+        let root = crate::storage::usb_drive();
+        assert_eq!(
+            crate::crt::stdio::host_path("E:\\roms\\nes\\game.nes"),
+            root.join("roms/nes/game.nes").display().to_string()
+        );
+        assert_eq!(crate::crt::stdio::host_path("C:\\home"), "/home");
+        assert_eq!(crate::storage::guest_path(&root.join("roms")), "E:\\roms");
+        assert_eq!(super::drive_type("E:\\"), 2);
+        assert_eq!(super::drive_type("C:\\"), 3);
+        assert_eq!(super::drive_type("F:\\"), 1);
     }
 }

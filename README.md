@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/screenshot-retroarch-menu.png" alt="RetroArch's Xbox UWP build showing its main menu, running on Linux under Hematite" width="80%">
+  <img src="docs/images/screenshot-retroarch-menu.png" alt="RetroArch's Xbox UWP build showing its main menu through its Direct3D 11 renderer, running on Linux under Hematite" width="80%">
   <br>
   <sub>RetroArch's Xbox/UWP build running on Linux: its own window, menu, keyboard, mouse, gamepads and sound, all through Hematite.</sub>
 </p>

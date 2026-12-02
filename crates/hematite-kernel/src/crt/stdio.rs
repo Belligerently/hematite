@@ -224,8 +224,8 @@ pub fn with_stream<R>(fp: usize, default: R, f: impl FnOnce(&mut Stream) -> R) -
     }
 }
 
-/// Windows paths -> host paths: backslashes become slashes and a drive
-/// letter is dropped. (Real path virtualisation comes with the file system layer.)
+/// Windows paths -> host paths: backslashes become slashes; `C:` (or no
+/// drive) is the host's root, and `E:` is the USB drive folder.
 pub fn host_path(raw: &str) -> String {
     // Extended-length (`\\?\C:\...`) and device (`\\.\`) prefixes.
     let raw = raw
@@ -234,7 +234,17 @@ pub fn host_path(raw: &str) -> String {
         .unwrap_or(raw);
     let mut s = raw.replace('\\', "/");
     if s.len() >= 2 && s.as_bytes()[1] == b':' {
+        let drive = s.as_bytes()[0].to_ascii_uppercase();
         s = s[2..].to_string();
+        if drive == b'E' {
+            let root = crate::storage::usb_drive();
+            let rest = s.trim_start_matches('/');
+            return if rest.is_empty() {
+                format!("{}/", root.display())
+            } else {
+                root.join(rest).display().to_string()
+            };
+        }
     }
     s
 }

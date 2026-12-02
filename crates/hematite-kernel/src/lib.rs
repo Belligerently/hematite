@@ -167,7 +167,7 @@ pub fn is_host_dll(dll: &str) -> bool {
         .any(|p| f.starts_with(p))
 }
 
-pub use storage::set_package;
+pub use storage::{default_usb_drive, set_package, usb_drive};
 
 /// Let titles load the DLLs they ship (SDL2, zlib, emulator cores...) from
 /// the executable's folder. Call before `hematite_loader::load`.

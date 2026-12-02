@@ -43,6 +43,12 @@ Xbox, RetroArch uses its Direct3D 11 renderer, which Hematite runs on
 Vulkan. It compiles its shaders at run time, which needs vkd3d's Windows
 build (Fedora: `sudo dnf install mingw64-vkd3d`).
 
+**Games:** put them in the USB drive folder (*Settings → USB drive* in the
+app) and open them from *Load Content → E:\*. **Menu icons** come from
+RetroArch's *Online Updater → Update Assets*, as on an Xbox; until then the
+Direct3D renderer leaves their places empty (as an Xbox does), and the GL
+renderer draws black squares (as Windows with ANGLE does).
+
 Without a Vulkan 1.3 GPU or vkd3d, run it as a **Windows PC** instead,
 where it uses GL ES:
 

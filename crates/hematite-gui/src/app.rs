@@ -235,7 +235,10 @@ impl HematiteApp {
             s.stop();
         }
         let repaint = ctx.clone();
-        let env = self.title_settings.get(&title.path).env_vars();
+        let mut env = self.title_settings.get(&title.path).env_vars();
+        let usb = self.settings.usb_drive();
+        let _ = std::fs::create_dir_all(&usb);
+        env.insert(0, ("HEMATITE_USB_DRIVE".to_string(), usb.display().to_string()));
         match Session::start(
             &title.name,
             &title.path,
@@ -773,7 +776,7 @@ impl HematiteApp {
                 TitleKind::Package(m) => format!(
                     "{}  ·  v{}",
                     m.publisher_display_name.as_deref().unwrap_or(&m.publisher),
-                    m.version
+                    display_version(&m.version)
                 ),
                 TitleKind::LooseExe => "Standalone executable".to_string(),
             };
@@ -1339,6 +1342,55 @@ impl HematiteApp {
             ui.add_space(14.0);
 
             w::card(ui, |ui| {
+                w::card_title(
+                    ui,
+                    "USB drive",
+                    Some(
+                        "Titles see this folder as a USB drive, E:\\, like one plugged into an Xbox. \
+                         Put games here and open them from the title (in RetroArch: Load Content → E:\\).",
+                    ),
+                );
+                let usb = self.settings.usb_drive();
+                egui::Frame::new()
+                    .fill(p.raised)
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(egui::Margin::symmetric(12, 6))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            w::icon(ui, Icon::Folder, 16.0, p.text_dim);
+                            ui.add(
+                                egui::Label::new(RichText::new(usb.display().to_string()).monospace().color(p.text))
+                                    .truncate(),
+                            );
+                        });
+                    });
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if Button::primary("Open folder").icon(Icon::Folder).show(ui).clicked() {
+                        let _ = std::fs::create_dir_all(&usb);
+                        if let Err(e) = std::process::Command::new("xdg-open").arg(&usb).spawn() {
+                            self.toast(format!("xdg-open: {e}"), true);
+                        }
+                    }
+                    if Button::secondary("Choose…").show(ui).clicked() {
+                        if let Some(dir) = rfd::FileDialog::new()
+                            .set_title("Choose the USB drive folder")
+                            .pick_folder()
+                        {
+                            self.settings.usb_drive = Some(dir);
+                        }
+                    }
+                    if self.settings.usb_drive.is_some()
+                        && Button::ghost("Use default").icon(Icon::Refresh).show(ui).clicked()
+                    {
+                        self.settings.usb_drive = None;
+                    }
+                });
+            });
+            ui.add_space(14.0);
+
+            w::card(ui, |ui| {
                 ui.horizontal(|ui| {
                     w::card_title(ui, "Appearance", Some("Make Hematite yours. Changes apply instantly."));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
@@ -1630,9 +1682,21 @@ fn card_menu(resp: &egui::Response, running: bool) -> Option<CardAction> {
     action
 }
 
+/// A package version as the title itself shows it: packages always have
+/// four parts (`1.19.1.0`), and a trailing `.0` revision is dropped
+/// (`1.19.1`). At least three parts are kept (`0.1.0.0` → `0.1.0`).
+fn display_version(v: &str) -> String {
+    let parts: Vec<&str> = v.split('.').collect();
+    if parts.len() == 4 && parts[3].trim_start_matches('0').is_empty() {
+        parts[..3].join(".")
+    } else {
+        v.to_string()
+    }
+}
+
 fn subtitle(t: &Title, last_played: Option<u64>) -> String {
     let kind = match &t.kind {
-        TitleKind::Package(m) => format!("v{}", m.version),
+        TitleKind::Package(m) => format!("v{}", display_version(&m.version)),
         TitleKind::LooseExe => "Executable".to_string(),
     };
     match last_played {
@@ -2027,5 +2091,18 @@ impl eframe::App for HematiteApp {
         drop_overlay(&ctx, &p);
         self.toast_ui(&ctx, &p);
         self.persist_settings();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::display_version;
+
+    #[test]
+    fn versions_drop_a_zero_revision() {
+        assert_eq!(display_version("1.19.1.0"), "1.19.1");
+        assert_eq!(display_version("0.1.0.0"), "0.1.0");
+        assert_eq!(display_version("2.0.3.7"), "2.0.3.7");
+        assert_eq!(display_version("1.2"), "1.2");
     }
 }

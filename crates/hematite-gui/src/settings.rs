@@ -133,6 +133,9 @@ pub struct Settings {
     pub force_relocate: bool,
     /// Older log lines are dropped past this many.
     pub max_log_lines: usize,
+    /// The folder titles see as a USB drive (`E:\`); `None` uses the
+    /// default under `~/.local/share/hematite/usb`.
+    pub usb_drive: Option<PathBuf>,
 }
 
 impl Default for Settings {
@@ -151,6 +154,7 @@ impl Default for Settings {
             library_sort: LibrarySort::Name,
             force_relocate: false,
             max_log_lines: 20_000,
+            usb_drive: None,
         }
     }
 }
@@ -169,6 +173,13 @@ fn settings_path() -> PathBuf {
 }
 
 impl Settings {
+    /// The USB drive folder in effect.
+    pub fn usb_drive(&self) -> PathBuf {
+        self.usb_drive
+            .clone()
+            .unwrap_or_else(hematite_kernel::default_usb_drive)
+    }
+
     /// Load settings, falling back to defaults if the file is missing or broken.
     /// A broken file is reported in the returned message rather than overwritten silently.
     pub fn load() -> (Settings, Option<String>) {
