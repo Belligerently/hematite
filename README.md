@@ -134,6 +134,7 @@ behaves, use the *Compatibility report* issue template.
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Clean-room policy, building, adding functions, code style |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How loading, threads, the kernel and the CRT work |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | What's done and the order of what's next |
+| [docs/compatibility/](docs/compatibility/) | Per-title findings, e.g. [RetroArch UWP](docs/compatibility/retroarch-uwp.md) |
 
 ## License
 

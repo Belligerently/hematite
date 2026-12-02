@@ -59,32 +59,58 @@ public APIs. Supporting it also builds most of what retail games need.
 The first truly "Xbox" milestone: a UWP homebrew app opens a window, clears
 it with Direct3D 11 and reads a controller.
 
-1. **Real target list.** Inspect a real open-source UWP homebrew package
-   (for example RetroArch's UWP build) and a Visual Studio "DirectX 11 App
-   (UWP)" template build. Their missing imports set the order of the steps
-   below.
-2. **MSVC C++ exceptions.** Windows SEH itself is done; MSVC's C++ layer
-   on top of it (`_CxxThrowException`, `__CxxFrameHandler3`/`4` and their
-   compressed FH4 tables, RTTI type matching) is next. MSVC-built code relies
-   on it, even if only for `std::` containers. Hardware exceptions (access
-   violations, divide by zero) delivered from Linux signals into SEH come with
-   it.
-3. **Package DLLs.** Load DLLs shipped inside the package (and the VC++
-   runtime pieces they expect) through the same loader, with proper module
-   handles and exports.
-4. **Virtual file system.** Map the package install folder (read-only),
-   local app data, temp and `C:` paths onto host folders.
-5. **WinRT core.** `RoInitialize`, `RoGetActivationFactory`, `HSTRING`
-   and `IInspectable`/COM basics in Rust, then the classes the app model needs.
+The order below comes from real targets: RetroArch's UWP build (see
+[compatibility/retroarch-uwp.md](compatibility/retroarch-uwp.md), 149/463
+imports, stopping at `InitializeSListHead`), plus a Visual Studio "DirectX 11
+App (UWP)" template build once one is available.
+
+1. **Startup gaps (kernel and CRT).** About 55 small functions on the boot
+   path:
+   - kernel: SList, condition variables, `InitOnceBegin/Complete`,
+     `Find*File`, the UWP `*FromApp` file functions, file mapping, time
+     conversion, memory status;
+   - CRT: `strtok`, the `*_s` variants, `strftime`/`mktime`/`localtime`,
+     `sscanf`, `_lseek`, `mbstowcs`/`wcstombs`.
+
+   Goal: RetroArch gets past CRT startup into its own code.
+2. **MSVC C++ exceptions.** Windows SEH itself is done. MSVC's C++ layer on
+   top of it is next:
+   - `_CxxThrowException`, `__CxxFrameHandler3`/`4` and their compressed FH4
+     tables, RTTI type matching;
+   - `__std_exception_copy`/`destroy`, `_purecall`.
+
+   Hardware exceptions (access violations, divide by zero) delivered from
+   Linux signals into SEH come with it.
+3. **C++ standard library exports (`MSVCP140_APP`).** Our own
+   implementation of the exports titles use (81 for RetroArch): iostreams
+   basics, `std::` helpers, and the Concurrency/PPL task runtime that C++/CX
+   async code needs.
+4. **WinRT core.** `HSTRING` (`WindowsCreateString` and friends),
+   `RoInitialize`, `RoGetActivationFactory`, error reporting, `CoTaskMem*`,
+   `IInspectable`/COM basics, then the C++/CX runtime exports
+   (`vccorlib140_app`, 34 for RetroArch).
+5. **Package DLLs and a virtual file system.**
+   - Load third-party DLLs shipped inside the package (SDL2, zlib, emulator
+     cores...) through the same loader, with module handles and exports.
+     Microsoft runtime DLLs bundled in packages are never loaded; our own
+     implementations answer for those names.
+   - Map the package folder (read-only), local app data, temp and `C:` onto
+     host folders.
 6. **UWP app model.** `CoreApplication::Run` with `IFrameworkView`, plus
    `CoreWindow` backed by a real Linux window (winit) and its event loop
    (activation, size, visibility, suspend/resume).
-7. **Direct3D 11 to Vulkan.** Device, swap chain and render-target clear
-   first, then buffers, textures, shaders (DXBC to SPIR-V) and draw calls.
-   DXVK's design (zlib-licensed) is the reference to learn from.
-8. **Input.** `Windows.Gaming.Input.Gamepad` mapped to Linux gamepads
-   (evdev/SDL), plus keyboard and mouse through CoreWindow events.
-9. **Audio.** XAudio2 and/or WASAPI to PipeWire.
+7. **Graphics.** Two paths, both useful:
+   - **GL ES passthrough:** RetroArch ships ANGLE (`libEGL`/`libGLESv2`,
+     GL ES on top of D3D11). Implementing EGL/GL ES natively on the host's
+     Mesa is far smaller than D3D11 and would give RetroArch's GL drivers a
+     fast path.
+   - **Direct3D 11 → Vulkan:** device, swap chain and render-target clear
+     first, then buffers, textures, shaders (DXBC to SPIR-V) and draws.
+     DXVK's design (zlib-licensed) is the reference.
+8. **Input and audio.** `Windows.Gaming.Input`/XInput mapped to Linux
+   gamepads, keyboard and mouse through CoreWindow; XAudio2 and WASAPI to
+   PipeWire. Sockets (`WS2_32`, 25 for RetroArch) map almost directly onto
+   Linux.
 
 Milestone check: a sample that clears the screen to a color in response to
 controller buttons runs from its `.appx` on Linux.
