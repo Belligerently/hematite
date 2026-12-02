@@ -139,6 +139,9 @@ const TI_UNALIGNED: u32 = 0x4;
 const CT_SIMPLE_TYPE: u32 = 0x1;
 const CT_BY_REFERENCE_ONLY: u32 = 0x2;
 const CT_HAS_VIRTUAL_BASE: u32 = 0x4;
+/// A C++/CX handle (`T^`): the catch parameter holds a reference.
+const CT_WINRT_HANDLE: u32 = 0x8;
+pub(crate) const TI_WINRT: u32 = 0x10;
 
 unsafe fn rd<T: Copy>(addr: u64) -> T {
     (addr as *const T).read_unaligned()
@@ -246,6 +249,36 @@ pub(crate) unsafe extern "win64" fn throw_exception(
     }
     UNCAUGHT.with(|u| u.set(u.get() + 1));
     seh::dispatch(&mut rec, &mut *ctx)
+}
+
+/// Throw `object` (the address of the thrown value) with a `ThrowInfo` whose
+/// RVAs are relative to `base`: for exceptions the host itself throws.
+pub(crate) fn raise_with_base(object: u64, info: u64, base: u64, ctx: &mut Context) -> ! {
+    let mut rec = ExceptionRecord {
+        code: CXX_EXCEPTION,
+        flags: EXCEPTION_NONCONTINUABLE,
+        record: std::ptr::null_mut(),
+        address: ctx.rip,
+        nparams: 4,
+        info: [0; 15],
+    };
+    rec.info[..4].copy_from_slice(&[CXX_MAGIC_LOW, object, info, base]);
+    UNCAUGHT.with(|u| u.set(u.get() + 1));
+    seh::dispatch(&mut rec, ctx)
+}
+
+/// Parameters of the exception the innermost running catch block handles.
+pub(crate) fn current_exception_params() -> Option<[u64; 15]> {
+    CAUGHT.with(|c| c.borrow().last().filter(|e| is_cxx(&e.record)).map(|e| e.record.info))
+}
+
+/// The `ThrowInfo` attributes of a C++ exception's parameters.
+pub(crate) unsafe fn throw_attributes(params: &[u64; 15]) -> u32 {
+    if params[2] == 0 {
+        0
+    } else {
+        rd::<ThrowInfo>(params[2]).attributes
+    }
 }
 
 // ------------------------------------------------------------------ frame handler
@@ -385,12 +418,19 @@ unsafe fn build_catch_object(parent: u64, ht: &HandlerType, ct_addr: u64, rec: &
     let object = rec.info[1];
     let ct: CatchableType = rd(ct_addr);
     if ht.adjectives & HT_REFERENCE != 0 {
-        *(dest as *mut u64) = adjust(object, &ct);
+        (dest as *mut u64).write_unaligned(adjust(object, &ct));
     } else if ct.properties & CT_SIMPLE_TYPE != 0 {
         std::ptr::copy(object as *const u8, dest as *mut u8, ct.size.max(0) as usize);
-        if ct.size == 8 && *(dest as *const u64) != 0 {
+        let p = if ct.size == 8 { rd::<u64>(dest) } else { 0 };
+        if p != 0 {
             // A pointer: convert it to the caught base class.
-            *(dest as *mut u64) = adjust(*(dest as *const u64), &ct);
+            let p = adjust(p, &ct);
+            (dest as *mut u64).write_unaligned(p);
+            if ct.properties & CT_WINRT_HANDLE != 0 {
+                // The catch parameter is a hat: it holds its own reference.
+                let add_ref: unsafe extern "win64" fn(u64) -> u32 = std::mem::transmute(rd::<u64>(rd::<u64>(p) + 8));
+                add_ref(p);
+            }
         }
     } else if ct.copy_ctor == 0 {
         std::ptr::copy(

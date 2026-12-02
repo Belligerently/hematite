@@ -53,10 +53,14 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
         RoReportUnhandledError,
         RoFailFastWithErrorContext,
     )
+    .or_else(|| (name == "RoGetActivationFactory").then(crate::cx::ro_get_activation_factory_export))
 }
 
 /// `vccorlib140_app.dll` exports (C++/CX runtime), by mangled name.
 pub fn resolve_vccorlib(name: &str) -> Option<ExportAddr> {
+    if let Some(a) = crate::cx::resolve(name) {
+        return Some(a);
+    }
     match name {
         // HRESULT Platform::Details::InitializeData(int)
         "?InitializeData@Details@Platform@@YAJH@Z" => Some(cx_initialize_data as *const () as usize),
@@ -92,6 +96,17 @@ static EMPTY: [u16; 1] = [0];
 extern "C" {
     fn malloc(n: usize) -> *mut std::ffi::c_void;
     fn free(p: *mut std::ffi::c_void);
+}
+
+/// A new HSTRING holding `s` (NULL for empty), owned by the caller.
+pub(crate) fn new_hstring(s: &str) -> usize {
+    let w: Vec<u16> = s.encode_utf16().collect();
+    unsafe { alloc_string(&w) as usize }
+}
+
+/// The contents of an HSTRING (empty for NULL).
+pub(crate) unsafe fn hstring_to_string(h: usize) -> String {
+    String::from_utf16_lossy(text(h as HSTRING))
 }
 
 /// Allocate a heap string: header and NUL-terminated buffer in one block.

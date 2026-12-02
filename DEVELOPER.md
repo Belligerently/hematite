@@ -77,6 +77,7 @@ them through Hematite:
 | `eh/eh.exe` | C++ exceptions through Windows SEH: unwinding, destructors, rethrow, threads |
 | `eh/unhandled.exe` | Unhandled exceptions reach the filter and set the exit code |
 | `msvc-eh/msvc-eh.exe` | C++ exceptions through the Microsoft ABI (built with Clang + lld-link): base-class matching, catch by value/reference/pointer, rethrow, throwing from and inside catch blocks, object lifetimes, threads |
+| `msvc-eh/cx.exe` | The C++/CX runtime as `/ZW` code calls it: WinRT exceptions raised and caught, HRESULT translation, `Heap::Allocate` with control blocks, activation failures, `Rect` properties |
 | `dll/main.exe` | Guest DLLs: imported functions and data, ordinals, forwarders, `DllMain`, thread attach, `LoadLibrary`/`GetProcAddress`, C++ exceptions thrown from a DLL |
 
 Test programs print `ok`/`FAIL` lines and end with `all checks passed`. Run
@@ -123,7 +124,9 @@ Most work on Hematite is implementing functions titles import. The loop is:
    | Modules, `VirtualQuery`/`VirtualProtect`, code pages, process info, environment | `process.rs` |
    | Time conversion, version, power and memory status, small odds and ends | `system.rs` |
    | Structured exception handling (`RaiseException`, `RtlUnwindEx`...) | `seh.rs` |
-   | WinRT core (`HSTRING`, `RoInitialize`, errors) and C++/CX (`vccorlib140`) | `winrt.rs` |
+   | WinRT core (`HSTRING`, `RoInitialize`, errors) | `winrt.rs` |
+   | C++/CX runtime (`vccorlib140`: `ref new`, `Platform::Exception`, activation) | `cx.rs` |
+   | MSVC C++ exceptions (`_CxxThrowException`, `__CxxFrameHandler3`) | `cxx.rs` |
    | C++ standard library runtime (`msvcp140`) | `stl.rs` |
    | C runtime (`msvcrt`, `ucrtbase`, `api-ms-win-crt-*`, `vcruntime140*`) | `crt/` |
 

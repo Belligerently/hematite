@@ -172,21 +172,7 @@ fn unhandled_exception_reaches_filter_and_sets_exit_code() {
 #[test]
 fn guest_dlls_load_link_and_initialize() {
     let Some(_) = build_titles() else { return };
-    let exe = dll_dir().join("build/main.exe");
-    for force in ["0", "1"] {
-        let out = hematite()
-            .arg("run")
-            .arg(&exe)
-            .env("HEMATITE_FORCE_RELOCATE", force)
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        assert!(
-            out.status.success() && stdout.contains("all checks passed"),
-            "force={force}\n{stdout}\n{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
+    run_checks_at_both_bases(&dll_dir().join("build/main.exe"));
 }
 
 /// The MSVC-ABI test needs Clang and lld-link on top of mingw (for its import
@@ -215,17 +201,30 @@ fn build_msvc_eh() -> Option<PathBuf> {
 #[test]
 fn msvc_cpp_exceptions() {
     let Some(exe) = build_msvc_eh() else { return };
+    run_checks_at_both_bases(&exe);
+}
+
+#[test]
+fn cx_runtime_and_winrt_exceptions() {
+    let Some(exe) = build_msvc_eh() else { return };
+    run_checks_at_both_bases(&exe.with_file_name("cx.exe"));
+}
+
+/// Run a test program at its preferred base and relocated; it must print
+/// "all checks passed" and exit 0.
+fn run_checks_at_both_bases(exe: &std::path::Path) {
     for force in ["0", "1"] {
         let out = hematite()
             .arg("run")
-            .arg(&exe)
+            .arg(exe)
             .env("HEMATITE_FORCE_RELOCATE", force)
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert!(
             out.status.success() && stdout.contains("all checks passed"),
-            "force={force}\n{stdout}\n{}",
+            "{} force={force}\n{stdout}\n{}",
+            exe.display(),
             String::from_utf8_lossy(&out.stderr)
         );
     }

@@ -269,6 +269,11 @@ extern "C" {
 }
 
 extern "win64" fn CoTaskMemAlloc(n: usize) -> usize {
+    co_task_mem_alloc(n)
+}
+
+/// CoTaskMem memory (what `CoTaskMemFree` releases).
+pub(crate) fn co_task_mem_alloc(n: usize) -> usize {
     unsafe { malloc(n.max(1)) as usize }
 }
 extern "win64" fn CoTaskMemRealloc(p: usize, n: usize) -> usize {

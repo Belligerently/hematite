@@ -1,4 +1,5 @@
-# MSVC-ABI C++ exceptions (_CxxThrowException / __CxxFrameHandler3), built
+# MSVC-ABI C++ exceptions (_CxxThrowException / __CxxFrameHandler3) and the
+# C++/CX runtime (vccorlib140_app), built
 # with Clang for the x86_64-pc-windows-msvc target and linked with lld-link
 # against mingw-w64's import libraries. No Microsoft SDK, headers or
 # libraries are used (Fedora: clang lld mingw64-crt).
@@ -13,7 +14,7 @@ LDFLAGS   := /nologo /entry:start /subsystem:console /nodefaultlib \
              /libpath:$(MINGW_LIB) libkernel32.a libvcruntime140.a libucrtbase.a \
              '/alternatename:??_7type_info@@6B@=start'
 
-all: $(OUT)/msvc-eh.exe
+all: $(OUT)/msvc-eh.exe $(OUT)/cx.exe
 
 $(OUT):
 	mkdir -p $@
@@ -23,6 +24,17 @@ $(OUT)/msvc-eh.obj: msvc-eh.cpp | $(OUT)
 
 $(OUT)/msvc-eh.exe: $(OUT)/msvc-eh.obj
 	$(LLD_LINK) $(LDFLAGS) $< /out:$@
+
+# Import library for the vccorlib exports the test declares (lld-link makes
+# it from the .def file; no Microsoft library involved).
+$(OUT)/vccorlib.lib: vccorlib.def | $(OUT)
+	$(LLD_LINK) /lib /nologo /machine:x64 /def:$< /out:$@
+
+$(OUT)/cx.obj: cx.cpp | $(OUT)
+	$(CLANGXX) $(CXXFLAGS) -fms-extensions -Wno-microsoft-cast -c $< -o $@
+
+$(OUT)/cx.exe: $(OUT)/cx.obj $(OUT)/vccorlib.lib
+	$(LLD_LINK) $(LDFLAGS) $^ /out:$@
 
 clean:
 	rm -rf $(OUT)

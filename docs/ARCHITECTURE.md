@@ -265,6 +265,32 @@ Hematite implements the OS side:
   guest `abort()` prints a backtrace with image-relative addresses (for
   `addr2line`).
 
+### The C++/CX runtime (`cx.rs`)
+
+UWP titles written in C++/CX (`/ZW`) call `vccorlib140_app.dll` for their
+object model:
+
+- **`ref new`** calls `Heap::Allocate(offset, size)`, which returns the
+  object together with a 32-byte **control block** (strong and weak counts,
+  a pointer back to the object). The block is also the object's
+  `IWeakReference`. The object stores a pointer to its block at `offset`.
+  Objects up to 128 bytes share one allocation with their block, and
+  `ControlBlock::ReleaseTarget` frees larger ones once the strong count is
+  gone.
+- **`Platform::Exception^`** is a 120-byte COM object (IInspectable,
+  IStringable/IPrintable, IClosable) with its HRESULT at offset 64.
+  `__abi_WinRTraise*Exception` throws one **by pointer** through the normal
+  C++ machinery, so `catch (Platform::Exception^)` works. The `ThrowInfo`
+  tables for these throws are built at start-up in a small executable block
+  that acts as their "image base". A catch parameter of a handle type gets
+  its own reference.
+- **Activation** (`GetActivationFactoryByPCWSTR`, `RoGetActivationFactory`)
+  provides no classes yet. It reports each class a title asks for, which is
+  how the next WinRT work gets chosen.
+
+Wine's vccorlib140 (LGPL-2.1+) served as the behavioral reference for these
+layouts; no code is copied from it.
+
 ### MSVC C++ exceptions (`cxx.rs`)
 
 Code built for the Microsoft C++ ABI (MSVC, or Clang targeting
@@ -348,7 +374,7 @@ title runs, it can do anything your user account can.
   exception, so titles can't catch their own crashes yet.
 - SEH epilogue detection is missing, which only matters for asynchronous
   exceptions. `longjmp` doesn't run unwind handlers.
-- No graphics, audio, input, WinRT or UWP app model yet.
+- No graphics, audio, input, WinRT classes or UWP app model yet.
 - Guest DLLs are never unloaded, and there's no `DLL_PROCESS_DETACH` or
   `DLL_THREAD_DETACH` yet.
 - Code-page conversion handles UTF-8 and Latin-1 only.

@@ -399,6 +399,12 @@ pub(crate) fn print_backtrace(ctx: Context) {
 }
 capturing_thunk!(hematite_RtlUnwindEx => rtl_unwind_ex);
 capturing_thunk!(hematite_CxxThrowException => crate::cxx::throw_exception);
+capturing_thunk!(hematite_CxRaise => crate::cx::raise_hresult);
+
+/// Address of the `__abi_WinRTraiseCOMException(hr)` export.
+pub(crate) fn cx_raise_export() -> usize {
+    hematite_CxRaise as *const () as usize
+}
 
 /// Address of the `_CxxThrowException` export.
 pub(crate) fn cxx_throw_export() -> usize {

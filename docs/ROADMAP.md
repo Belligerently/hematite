@@ -77,17 +77,18 @@ it with Direct3D 11 and reads a controller.
 
 The order below comes from real targets: RetroArch's UWP build (see
 [compatibility/retroarch-uwp.md](compatibility/retroarch-uwp.md), 149/463
-imports at first, 204 after the startup-gap pass, now stopping in the C++/CX
-runtime), plus a Visual Studio "DirectX 11 App (UWP)" template build once one
+imports at first, 349 now, stopping at `__CxxFrameHandler4` while handling
+the exception its first WinRT activation raises), plus a Visual Studio "DirectX 11 App (UWP)" template build once one
 is available.
 
-1. **WinRT core and the C++/CX runtime** (RetroArch's current stop).
-   Done so far: `HSTRING`, `RoInitialize`, error reporting,
-   `InitializeData`/`GetCmdArguments`. Next: `Platform::Details::Heap`
-   (`ref new`), then activation and ref counting.
-   `HSTRING` (`WindowsCreateString` and friends), `RoInitialize`, `RoGetActivationFactory`, error reporting, `CoTaskMem*`,
-   `IInspectable`/COM basics, then the C++/CX runtime exports
-   (`vccorlib140_app`, 34 for RetroArch).
+1. **WinRT core and the C++/CX runtime.** Done: `HSTRING`, `RoInitialize`,
+   error reporting, `CoTaskMem*`, and the C++/CX runtime RetroArch imports
+   (`vccorlib140_app`): `Heap::Allocate` with control blocks and weak
+   references, `Platform::Object`, `Platform::Exception` and the
+   `__abi_WinRTraise*` family thrown as real C++ exceptions, activation
+   entry points (they report the requested class). Next: the WinRT classes
+   titles activate, starting with `Windows.Storage.ApplicationData`
+   (RetroArch's first), and `IBoxArray`.
 2. **MSVC C++ exceptions.** Done: `_CxxThrowException`,
    `__CxxFrameHandler3` with type matching, and the vcruntime helpers
    (`__std_exception_copy`/`destroy`, `__current_exception`, `type_info`

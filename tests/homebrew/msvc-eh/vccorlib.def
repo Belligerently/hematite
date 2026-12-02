@@ -1,0 +1,9 @@
+LIBRARY vccorlib140_app.dll
+EXPORTS
+    ?__abi_WinRTraiseInvalidArgumentException@@YAXXZ
+    ?__abi_WinRTraiseCOMException@@YAXJ@Z
+    ?__abi_translateCurrentException@@YAJ_N@Z
+    ?Allocate@Heap@Details@Platform@@SAPEAX_K0@Z
+    ?GetActivationFactoryByPCWSTR@@YAJPEAXAEAVGuid@Platform@@PEAPEAX@Z
+    ?get@Right@Rect@Foundation@Windows@@QEAAMXZ
+    ?get@Bottom@Rect@Foundation@Windows@@QEAAMXZ

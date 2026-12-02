@@ -12,7 +12,7 @@ distributed by the libretro project. Hematite never redistributes it.
 | Manifest | `Windows.Universal` 10.0.15063+, depends on `Microsoft.VCLibs.140.00`, capabilities `runFullTrust`, `broadFileSystemAccess` |
 | Main image | x64 GUI subsystem, 5,796 relocations, TLS |
 
-## Status (Hematite 2026.12.2-dev, December 2026)
+## Status (Hematite 2026.12.3-dev, December 2026)
 
 | Milestone | Imports | First stop |
 |---|---:|---|
@@ -21,9 +21,10 @@ distributed by the libretro project. Hematite never redistributes it.
 | After HSTRING, WinRT basics and `std::mutex` | 228 / 463 (49%) | `vccorlib140_app!Platform::Details::Heap::Allocate`: the allocator behind C++/CX `ref new` |
 | After guest DLL loading | 311 / 463 (67%) | Same. The shipped ANGLE DLLs (`libEGL`, `libGLESv2`) now load, link to the main image and run their `DllMain`. Their own imports are mostly D3D11/DXGI (140 missing in `libGLESv2`), which only matter once they're called. |
 | After MSVC C++ exceptions (FH3) | 318 / 463 (69%) | Same; only `__CxxFrameHandler4` is left in vcruntime. |
+| After the C++/CX runtime | 349 / 463 (75%) | `VCRUNTIME140_1_APP!__CxxFrameHandler4`. RetroArch now allocates its C++/CX objects and activates its first WinRT class, `Windows.Storage.ApplicationData` (the app's local, roaming and temp folders). That fails because no WinRT classes exist yet, and handling the resulting exception needs MSVC 2019's exception tables. It also calls `GetIBoxArrayVtable`, which still returns null. |
 
-Next: the C++/CX object runtime (`Heap::Allocate`, activation, ref counting),
-then `__CxxFrameHandler4`.
+Next: `__CxxFrameHandler4`, then `Windows.Storage.ApplicationData` (with
+the virtual file system) and the rest of the UWP app model.
 
 ## What's missing, by area
 
@@ -31,7 +32,7 @@ then `__CxxFrameHandler4`.
 |---|---:|---|
 | `MSVCP140_APP` (C++ standard library) | 81 → 72 | iostreams, `std::` helpers and the Concurrency task runtime (PPL). Done: the C threading layer (`_Mtx_*`, `_Cnd_*`) and `_To_wide`. Left: C++ class members. Microsoft's STL is open source (Apache-2.0 WITH LLVM-exception), which documents behavior. |
 | `libGLESv2` / `libEGL` (ANGLE) | ~~83~~ 0 | Shipped *inside* the package and now loaded from it. ANGLE translates GL ES to Direct3D 11, so running it needs D3D11. The alternative, implementing EGL/GLES natively on the host's GL, remains a big shortcut for RetroArch's GL drivers. |
-| `vccorlib140_app` (C++/CX runtime) | 34 → 32 | WinRT object model support for C++/CX code: ref counting, `Platform::String`, activation. Done: `InitializeData`, `GetCmdArguments`. |
+| `vccorlib140_app` (C++/CX runtime) | ~~34~~ 0 | Done: `Heap` allocation with control blocks, `Platform::Object`/`Delegate`, `Platform::Exception` and all `__abi_WinRTraise*`, `__abi_translateCurrentException`, activation entry points, `GetIidsFn`, `Rect` properties. `GetIBoxArrayVtable` exists but returns null. |
 | `WS2_32` (sockets) | 25 | Maps closely onto Linux sockets (netplay, updater). |
 | WinRT core (`api-ms-win-core-winrt*`, COM) | 15 → 1 | Done: `HSTRING` functions, `RoInitialize`, error reporting, `CoTaskMem*`. Left: `CoCreateFreeThreadedMarshaler`. |
 | Kernel (`api-ms-win-core-*`) | ~~30~~ 1 | Done: SList, condition variables, `InitOnceBegin/Complete`, `Find*File`, the `*FromApp` file functions, file mapping, time conversion, memory status. Left: `CoCreateFreeThreadedMarshaler` (WinRT). |
