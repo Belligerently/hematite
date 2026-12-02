@@ -14,18 +14,45 @@ hematite - Linux-native Xbox One runtime (pre-alpha)
 
 USAGE:
     hematite inspect <exe | dll | .appx/.msix | unpacked package dir>
-    hematite run     <exe | .appx/.msix | unpacked package dir>
+    hematite run     [--desktop] [--mute] <exe | .appx/.msix | unpacked package dir>
     hematite --version
 
 Packages (.appx, .msix and bundles) and unpacked package directories are
 read through AppxManifest.xml to find the main executable. Package files
-are extracted to ~/.cache/hematite/packages.";
+are extracted to ~/.cache/hematite/packages.
+
+RUN OPTIONS:
+    --desktop   tell the title it runs on a Windows PC instead of an Xbox One
+    --mute      run without sound";
+
+/// Apply `run`'s options (as the environment the runtime reads, the same
+/// variables the desktop app's title settings set) and return the path.
+fn run_options(args: &[String]) -> Result<&str, String> {
+    let (path, flags) = args.split_last().expect("at least the path");
+    for flag in flags {
+        match flag.as_str() {
+            "--desktop" => std::env::set_var("HEMATITE_DEVICE_FAMILY", "Windows.Desktop"),
+            "--mute" => std::env::set_var("HEMATITE_AUDIO", "off"),
+            other => return Err(format!("unknown option {other}")),
+        }
+    }
+    if path.starts_with("--") {
+        return Err(format!("{path}: expected a path after the options"));
+    }
+    Ok(path)
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.as_slice() {
         [cmd, path] if cmd == "inspect" => inspect(Path::new(path)),
-        [cmd, path] if cmd == "run" => run(Path::new(path)),
+        [cmd, rest @ ..] if cmd == "run" && !rest.is_empty() => match run_options(rest) {
+            Ok(path) => run(Path::new(path)),
+            Err(e) => {
+                eprintln!("hematite: {e}\n\n{USAGE}");
+                return ExitCode::from(2);
+            }
+        },
         [flag] if flag == "--version" || flag == "-V" => {
             println!("hematite {VERSION}");
             return ExitCode::SUCCESS;

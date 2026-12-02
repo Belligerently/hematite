@@ -90,6 +90,7 @@ impl Session {
         title: &str,
         title_path: &Path,
         force_relocate: bool,
+        env: &[(String, String)],
         log: &SharedLog,
         repaint: impl Fn() + Send + Sync + 'static,
     ) -> Result<Session, String> {
@@ -98,6 +99,7 @@ impl Session {
             .arg(GUEST_ARG)
             .arg(title_path)
             .env("HEMATITE_FORCE_RELOCATE", if force_relocate { "1" } else { "0" })
+            .envs(env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -112,6 +114,12 @@ impl Session {
                 title_path.display()
             ),
         );
+        if !env.is_empty() {
+            let shown: Vec<String> = env.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            log.lock()
+                .unwrap()
+                .push(Stream::Info, format!("title settings: {}", shown.join(" ")));
+        }
         let repaint = Arc::new(repaint);
         pump(
             child.stdout.take().unwrap(),

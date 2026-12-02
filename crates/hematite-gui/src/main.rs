@@ -8,6 +8,7 @@ mod inspect;
 mod runner;
 mod settings;
 mod theme;
+mod titles;
 mod widgets;
 
 use std::process::ExitCode;

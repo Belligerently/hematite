@@ -33,15 +33,17 @@ Next: cores and content (loading a core DLL from the package, then a game).
 
 ## Running it today
 
-1. Run it once so it creates its data folder:
-   `hematite run RetroArch-msvc2019-UWP_x64.appx` (it exits on the first run).
-2. In `~/.local/share/hematite/appdata/1e4cf179-f3c2-404f-b9f3-cb2070a5aad8/LocalState/retroarch.cfg`,
-   set `video_driver = "gl"`.
-3. Run it as a Windows PC rather than an Xbox (on Xbox, RetroArch always
-   uses Direct3D 11):
-   `HEMATITE_DEVICE_FAMILY=Windows.Desktop hematite run RetroArch-msvc2019-UWP_x64.appx`
+Run it as a **Windows PC** rather than an Xbox: on Xbox, RetroArch always
+uses Direct3D 11, which Hematite doesn't have yet.
 
-The menu draws, responds to the keyboard and gamepads, and plays sound.
+- **Desktop app:** open RetroArch's page and set *Title settings → Run as*
+  to *Windows PC*, then press Play.
+- **Command line:** `hematite run --desktop RetroArch-msvc2019-UWP_x64.appx`
+
+The **first launch exits by itself**: RetroArch's Direct3D 11 driver finds no
+graphics adapter, so it switches its config to GL and quits. From the second
+launch on, the menu draws, responds to the keyboard and gamepads, and plays
+sound.
 
 ## What's missing, by area
 

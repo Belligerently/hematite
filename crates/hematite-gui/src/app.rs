@@ -18,6 +18,7 @@ use crate::inspect::Inspection;
 use crate::runner::{Log, Session, SharedLog, State, Stream};
 use crate::settings::{self, Accent, CardSize, LibrarySort, LibraryView, Settings, Theme};
 use crate::theme::{self, Palette};
+use crate::titles::{self, Device, TitleSettings};
 use crate::widgets::{self as w, Button, Icon};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +58,7 @@ pub struct HematiteApp {
     /// Decoded package artwork per title path (None = title has none).
     art: HashMap<PathBuf, Option<Art>>,
     history: History,
+    title_settings: TitleSettings,
     /// The title the current session belongs to, its start time and where its log begins.
     session_meta: Option<(PathBuf, u64, usize)>,
     focus_search: bool,
@@ -110,6 +112,7 @@ impl HematiteApp {
             automation,
             art: HashMap::new(),
             history: History::load(),
+            title_settings: TitleSettings::load(),
             session_meta: None,
             focus_search: false,
         };
@@ -232,10 +235,12 @@ impl HematiteApp {
             s.stop();
         }
         let repaint = ctx.clone();
+        let env = self.title_settings.get(&title.path).env_vars();
         match Session::start(
             &title.name,
             &title.path,
             self.settings.force_relocate,
+            &env,
             &self.log,
             move || repaint.request_repaint(),
         ) {
@@ -920,6 +925,9 @@ impl HematiteApp {
             ui.add_space(gap);
             let _ = relocs;
 
+            self.title_settings_card(ui, p, &title.path);
+            ui.add_space(gap);
+
             // Missing functions from the last run, if any.
             if let Some(e) = self
                 .history
@@ -1042,6 +1050,54 @@ impl HematiteApp {
             });
             ui.add_space(24.0);
         });
+    }
+
+    /// Per-title options: device family, sound, extra environment.
+    fn title_settings_card(&mut self, ui: &mut egui::Ui, p: &Palette, path: &Path) {
+        let mut opts = self.title_settings.get(path);
+        let before = opts.clone();
+        w::card(ui, |ui| {
+            w::card_title(ui, "Title settings", Some("Applied the next time you press Play."));
+            setting_row(ui, p, "Run as", "Some titles need a PC today.", |ui| {
+                w::segmented(
+                    ui,
+                    &mut opts.device,
+                    &[(Device::Xbox, "Xbox One"), (Device::Desktop, "Windows PC")],
+                );
+            });
+            ui.add_space(8.0);
+            setting_row(ui, p, "Mute", "Run without sound.", |ui| {
+                w::toggle(ui, &mut opts.mute);
+            });
+            ui.add_space(8.0);
+            ui.label(RichText::new("Environment").font(theme::semibold(14.0)).color(p.text));
+            ui.label(
+                RichText::new("Extra variables for this title, one NAME=value per line (for debugging).")
+                    .color(p.text_dim),
+            );
+            ui.add_space(4.0);
+            ui.add(
+                egui::TextEdit::multiline(&mut opts.environment)
+                    .hint_text("HEMATITE_TRACE_WINRT=1")
+                    .font(egui::TextStyle::Monospace)
+                    .desired_rows(2)
+                    .desired_width(ui.available_width())
+                    .margin(egui::Margin::symmetric(10, 7)),
+            );
+            let bad = titles::invalid_environment_lines(&opts.environment);
+            if !bad.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    w::icon(ui, Icon::Warning, 14.0, p.warning);
+                    ui.label(RichText::new(format!("Ignored (not NAME=value): {}", bad.join(", "))).color(p.warning));
+                });
+            }
+        });
+        if opts != before {
+            self.title_settings.set(path, opts);
+            if let Err(e) = self.title_settings.save() {
+                self.toast(format!("Couldn't save title settings: {e}"), true);
+            }
+        }
     }
 
     // ------------------------------------------------------------ console

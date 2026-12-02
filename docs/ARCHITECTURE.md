@@ -486,9 +486,14 @@ roadmap.
   and fonts (Inter, bundled under the OFL).
 - **Compatibility** on cards is the share of a title's imports that the
   kernel can resolve, computed by parsing the executable (`inspect.rs`).
-- **Settings** live in `~/.config/hematite/settings.toml` and **play
-  history** in `history.toml` next to it. Both are written atomically
-  (temp file, then rename).
+- **Settings** live in `~/.config/hematite/settings.toml`, **play history**
+  in `history.toml` and **per-title settings** in `titles.toml` next to it.
+  All are written atomically (temp file, then rename).
+- **Title settings** (the title page's card) become environment variables
+  for the guest process: *Run as Windows PC* sets
+  `HEMATITE_DEVICE_FAMILY=Windows.Desktop`, *Mute* sets `HEMATITE_AUDIO=off`,
+  and extra `NAME=value` lines pass through. The CLI's `run --desktop
+  --mute` sets the same variables.
 - **Artwork** comes from the manifest (`Square150x150Logo`, falling back to
   `Logo`), resolving MRT qualifier variants like `Logo.scale-200.png`.
 - **Automation:** `HEMATITE_GUI_SCREENSHOT` and related variables render a

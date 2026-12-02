@@ -52,6 +52,7 @@ Where things live at runtime:
 |---|---|
 | `~/.config/hematite/settings.toml` | App settings |
 | `~/.config/hematite/history.toml` | Play history |
+| `~/.config/hematite/titles.toml` | Per-title settings (Run as, Mute, extra environment) |
 | `~/.cache/hematite/packages/` | Extracted package files (safe to delete) |
 | `~/.local/share/hematite/appdata/<identity>/` | Each title's app data (`LocalState`, `RoamingState`, `TempState`, `LocalCache`): saves and settings, so don't delete it casually |
 
