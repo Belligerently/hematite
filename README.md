@@ -32,8 +32,8 @@ shows exactly what each title needs and what's still missing.
 
 > [!IMPORTANT]
 > **Hematite is pre-alpha.** It runs test programs and real homebrew
-> (RetroArch's UWP build) as far as a usable menu, but it can't run games
-> yet: there is no audio or Direct3D support so far. See the
+> (RetroArch's UWP build) as far as a usable menu with sound, but it can't
+> run games yet, and there is no Direct3D support so far. See the
 > [roadmap](docs/ROADMAP.md).
 
 ## Features
@@ -66,13 +66,13 @@ shows exactly what each title needs and what's still missing.
 | WinRT core, C++/CX runtime, WinRT classes (app data, package, device info) | 🚧 In progress |
 | UWP app model (`CoreApplication`, windows) | ✅ Working |
 | GL ES graphics (titles that ship ANGLE) | ✅ Working |
-| Keyboard and gamepad input | ✅ Working |
-| Audio, Direct3D 11 → Vulkan | ⏳ Next |
+| Keyboard and gamepad input, XAudio2 audio | ✅ Working |
+| Direct3D 11 → Vulkan, loading emulator cores and games | ⏳ Next |
 | Retail games | 🔬 Research |
 
 Real-world progress is tracked per title. RetroArch's UWP build currently
-draws its menu through GL ES passthrough and takes keyboard and gamepad
-input, with 355 of its 463 imports
+draws its menu through GL ES passthrough, takes keyboard and gamepad input
+and plays audio, with 355 of its 463 imports
 answered by Hematite (see
 [docs/compatibility/retroarch-uwp.md](docs/compatibility/retroarch-uwp.md)).
 

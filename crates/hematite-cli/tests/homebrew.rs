@@ -229,3 +229,44 @@ fn run_checks_at_both_bases(exe: &std::path::Path) {
         );
     }
 }
+
+/// The XAudio2 test needs mingw's XAudio2 import library; skipped with a
+/// note when it's missing.
+fn build_audio() -> Option<PathBuf> {
+    static BUILT: OnceLock<Option<PathBuf>> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            build_titles()?;
+            let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/homebrew/audio");
+            let ok = Command::new("make")
+                .arg("-C")
+                .arg(&dir)
+                .arg("all")
+                .output()
+                .is_ok_and(|o| o.status.success());
+            if !ok {
+                eprintln!("skipping: could not build the XAudio2 test (mingw's libxaudio2_9.a missing?)");
+                return None;
+            }
+            Some(dir.join("build/audio.exe"))
+        })
+        .clone()
+}
+
+#[test]
+fn xaudio2_mixes_and_calls_back() {
+    let Some(exe) = build_audio() else { return };
+    // Silent: the mixer runs on its timer instead of the audio server.
+    let out = hematite()
+        .arg("run")
+        .arg(&exe)
+        .env("HEMATITE_AUDIO", "off")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && stdout.contains("all checks passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

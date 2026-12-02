@@ -27,8 +27,9 @@ distributed by the libretro project. Hematite never redistributes it.
 | After the UWP app model | 352 / 463 (76%) | `dxgi!CreateDXGIFactory1`: video driver setup. RetroArch runs its view through `CoreApplication::Run` in a real window, handles `Activated`, creates its directory tree in LocalState, reads its resolution from `HdmiDisplayInformation` (through a `RunAsync` round trip), its language from `GlobalizationPreferences`, enters its main loop and polls XInput (no controllers yet). |
 | After GL ES passthrough | 355 / 463 (77%) | **Draws its menu.** With `video_driver = "gl"` and the desktop device family (see below), RetroArch renders its Ozone menu through the host's GL ES (it's been seen on an NVIDIA RTX 5070 Ti, GL ES 3.2). It runs without audio and controllers for now. As an Xbox it insists on Direct3D 11, which reports "no adapters" and makes it fall back by restarting. |
 | After keyboard and gamepad input | 355 / 463 (77%) | **The menu is usable from the keyboard** (arrows, Enter, Backspace...), checked with scripted presses: Down + Enter opens Load Content. Controllers go through XInput on Linux gamepads (not tried with a real controller yet). Still silent. |
+| After XAudio2 | 355 / 463 (77%) | **Audio works.** RetroArch's XAudio2 driver starts ("using 64 ms latency") and its stream shows up in PipeWire as "Hematite: RetroArch". |
 
-Next: audio, then cores and content.
+Next: cores and content (loading a core DLL from the package, then a game).
 
 ## Running it today
 
@@ -40,8 +41,7 @@ Next: audio, then cores and content.
    uses Direct3D 11):
    `HEMATITE_DEVICE_FAMILY=Windows.Desktop hematite run RetroArch-msvc2019-UWP_x64.appx`
 
-The menu draws and responds to the keyboard and gamepads; there's no sound
-yet.
+The menu draws, responds to the keyboard and gamepads, and plays sound.
 
 ## What's missing, by area
 
@@ -56,7 +56,7 @@ yet.
 | C runtime (`api-ms-win-crt-*`) | ~~25~~ 0 | Done: `strtok`, `*_s` variants, `strftime`/`mktime`/`localtime`, `sscanf`, `_lseek`, `wcstombs`/`mbstowcs`, `rand`... |
 | `VCRUNTIME140(_1)_APP` | ~~8~~ 0 | Done: `_CxxThrowException`, `__CxxFrameHandler4` (and 3), `__std_exception_copy/destroy`, `__current_exception*`, `_purecall`, `__intrinsic_setjmp`. |
 | Graphics | ~~6~~ 4 | `dxgi` and `D3D11CreateDevice` answer "no adapters"/"unsupported". Left: `d3d12` (device creation, root signatures) and `D3DCompiler_47`. |
-| Audio / input | ~~3~~ 0 | `XAudio2Create` reports no audio device; `XInputUap` reports no controllers. Real audio and input are next. |
+| Audio / input | ~~3~~ 0 | XAudio2 is mixed to PipeWire; `XInputUap` reads Linux gamepads. |
 
 ## Bundled Microsoft DLLs
 

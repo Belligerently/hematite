@@ -419,6 +419,24 @@ step ends `Run` with its HRESULT, as on Windows.
   `HEMATITE_SCREENSHOT` it gives repeatable checks without a person at the
   keyboard.
 
+### Audio (`audio.rs`)
+
+XAudio2 is mixed by the host. The engine (`IXAudio2`) is COM; voices and
+callbacks are plain vtables, and XAudio2's structures are byte-packed.
+
+- **Mixing** runs on a guest thread, because it calls into the title. Every
+  10 ms it mixes all started source voices into the mastering voice's
+  format (float stereo, 48 kHz by default), with 8/16/32-bit PCM and float
+  input, linear resampling (source rate times frequency ratio), mono or
+  stereo mapping and volume. It reports buffer start, buffer end, loop end
+  and stream end, plus pass start and end, through the voice callbacks,
+  and calls engine callbacks around each pass. Submix voices and send
+  routing aren't modeled: everything reaches the master.
+- **Output** goes through `libpulse-simple` (loaded at run time; PipeWire
+  provides it). Its blocking writes pace the mixer. Without an audio server,
+  or with `HEMATITE_AUDIO=off` (the tests use it), the mixer runs on a
+  10 ms timer, so titles behave the same, silently.
+
 ### Graphics (`gles.rs`, `graphics.rs`)
 
 **GL ES passthrough.** Titles that ship ANGLE (`libEGL.dll`,
@@ -444,8 +462,7 @@ GL ES instead; those two names belong to the host like system DLLs.
 
 **Before Direct3D.** DXGI hands out a real factory that lists no adapters,
 and `D3D11CreateDevice` and swap chains report `DXGI_ERROR_UNSUPPORTED`:
-what Windows says without a usable GPU. `XAudio2Create` reports no audio
-device. Titles handle both and carry on.
+what Windows says without a usable GPU. Titles handle that and carry on.
 
 `HEMATITE_SCREENSHOT=frame.ppm` saves the frame a GL title presents three
 seconds (or `HEMATITE_SCREENSHOT_MS`) after its first one, read back from
@@ -501,8 +518,9 @@ title runs, it can do anything your user account can.
   exception, so titles can't catch their own crashes yet.
 - SEH epilogue detection is missing, which only matters for asynchronous
   exceptions. `longjmp` doesn't run unwind handlers.
-- No Direct3D or audio yet; GL ES titles render. No mouse/pointer input,
-  rumble or battery levels.
+- No Direct3D yet; GL ES titles render. No mouse/pointer input, rumble or
+  battery levels. XAudio2 has no effects, filters or submix routing, and
+  WASAPI isn't implemented.
 - Guest DLLs are never unloaded, and there's no `DLL_PROCESS_DETACH` or
   `DLL_THREAD_DETACH` yet.
 - Code-page conversion handles UTF-8 and Latin-1 only.
