@@ -150,6 +150,9 @@ pub struct Settings {
     /// Look for a new Hematite release at startup.
     pub check_updates: bool,
     pub update_channel: UpdateChannel,
+    /// Download and install updates from `update_channel` without asking;
+    /// they apply at the next start.
+    pub auto_install: bool,
     /// A release the user chose to skip; no pop-up for it at startup.
     pub skipped_update: Option<String>,
 }
@@ -173,6 +176,7 @@ impl Default for Settings {
             usb_drive: None,
             check_updates: true,
             update_channel: UpdateChannel::Releases,
+            auto_install: false,
             skipped_update: None,
         }
     }

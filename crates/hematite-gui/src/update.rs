@@ -78,6 +78,16 @@ pub struct Updater {
     pub manual: bool,
     /// A check is running whose result `take_result` hasn't returned yet.
     awaiting: bool,
+    /// An install is running whose result `take_install_result` hasn't
+    /// returned yet.
+    installing: bool,
+    /// The running install was started without asking (auto-install).
+    pub auto: bool,
+    /// When the last check started.
+    pub last_check: Option<Instant>,
+    /// The last version the dialog popped up for on its own, so periodic
+    /// checks don't keep reopening it.
+    pub offered: Option<String>,
 }
 
 impl Updater {
@@ -87,7 +97,29 @@ impl Updater {
             dialog: false,
             manual: false,
             awaiting: false,
+            installing: false,
+            auto: false,
+            last_check: None,
+            offered: None,
         }
+    }
+
+    /// The outcome of the last install, once, when it finishes.
+    pub fn take_install_result(&mut self) -> Option<Status> {
+        if !self.installing {
+            return None;
+        }
+        let s = self.status();
+        if !matches!(s, Status::Installed(_) | Status::Failed { .. }) {
+            return None;
+        }
+        self.installing = false;
+        Some(s)
+    }
+
+    /// An update is installed and waits for a restart.
+    pub fn installed(&self) -> bool {
+        matches!(self.status(), Status::Installed(_))
     }
 
     /// The outcome of the last check, once, when it finishes.
@@ -119,8 +151,14 @@ impl Updater {
         if self.busy() {
             return;
         }
+        // Once an update is installed, checking again would offer the same
+        // version (this process is still the old one).
+        if self.installed() {
+            return;
+        }
         self.manual = manual;
         self.awaiting = true;
+        self.last_check = Some(Instant::now());
         *self.shared.lock().unwrap() = Status::Checking;
         let shared = self.shared.clone();
         let ctx = ctx.clone();
@@ -140,6 +178,7 @@ impl Updater {
         if self.busy() {
             return;
         }
+        self.installing = true;
         *self.shared.lock().unwrap() = Status::Downloading {
             release: release.clone(),
             done: 0,

@@ -1605,13 +1605,67 @@ impl HematiteApp {
         }
     }
 
+    /// Check results, auto-install and periodic checks.
+    fn update_logic(&mut self, ctx: &egui::Context) {
+        if let Some(result) = self.updater.take_result() {
+            let manual = self.updater.manual;
+            match result {
+                Status::Available(r) => {
+                    let skipped = self.settings.skipped_update.as_deref() == Some(r.version.as_str());
+                    let auto = self.settings.auto_install
+                        && !manual
+                        && !skipped
+                        && r.archive.is_some()
+                        && update::install_dir().is_ok();
+                    if auto {
+                        self.updater.auto = true;
+                        self.updater.install(ctx, r);
+                    } else if manual || (!skipped && self.updater.offered.as_deref() != Some(r.version.as_str())) {
+                        self.updater.offered = Some(r.version.clone());
+                        self.updater.dialog = true;
+                    }
+                }
+                Status::UpToDate if manual => self.toast(format!("Hematite {} is up to date.", crate::VERSION), false),
+                Status::Failed { error, .. } if manual => self.toast(error, true),
+                _ => {}
+            }
+        }
+        if let Some(result) = self.updater.take_install_result() {
+            if self.updater.auto {
+                match result {
+                    Status::Installed(r) => self.toast(
+                        format!("{} installed. Restart Hematite to use it.", update_name(&r)),
+                        false,
+                    ),
+                    // Show what went wrong, with Try again.
+                    _ => self.updater.dialog = true,
+                }
+            }
+        }
+        // While open, look again now and then: CI builds land often.
+        if self.settings.check_updates && self.automation.is_none() {
+            let every = match self.settings.update_channel {
+                UpdateChannel::Releases => Duration::from_secs(6 * 3600),
+                UpdateChannel::Ci => Duration::from_secs(3600),
+            };
+            if self.updater.last_check.is_none_or(|t| t.elapsed() >= every) && !self.updater.busy() {
+                self.updater.check(ctx, self.settings.update_channel, false);
+            }
+            ctx.request_repaint_after(Duration::from_secs(600));
+        }
+    }
+
     fn updates_card(&mut self, ui: &mut egui::Ui, p: &Palette) {
         let ctx = ui.ctx().clone();
         w::card(ui, |ui| {
             w::card_title(
                 ui,
                 "Updates",
-                Some("New versions come from the project's GitHub page. Nothing is installed without asking."),
+                Some(if self.settings.auto_install && self.settings.check_updates {
+                    "New versions come from the project's GitHub page and install in the background."
+                } else {
+                    "New versions come from the project's GitHub page. Nothing is installed without asking."
+                }),
             );
             setting_row(
                 ui,
@@ -1639,6 +1693,20 @@ impl HematiteApp {
                     );
                 },
             );
+            ui.add_enabled_ui(self.settings.check_updates, |ui| {
+                setting_row(
+                    ui,
+                    p,
+                    "Install automatically",
+                    match self.settings.update_channel {
+                        UpdateChannel::Releases => "Get new releases in the background; they apply on restart.",
+                        UpdateChannel::Ci => "Get new CI builds in the background; they apply on restart.",
+                    },
+                    |ui| {
+                        w::toggle(ui, &mut self.settings.auto_install);
+                    },
+                );
+            });
             if self.settings.update_channel != before && !self.updater.busy() {
                 self.updater.check(&ctx, self.settings.update_channel, true);
             }
@@ -1693,7 +1761,11 @@ impl HematiteApp {
                     .show(ui)
                     .clicked()
                 {
-                    self.updater.check(&ctx, self.settings.update_channel, true);
+                    if self.updater.installed() {
+                        self.updater.dialog = true;
+                    } else {
+                        self.updater.check(&ctx, self.settings.update_channel, true);
+                    }
                 }
                 if matches!(
                     status,
@@ -1981,7 +2053,10 @@ impl HematiteApp {
             act = Some(Act::Close);
         }
         match act {
-            Some(Act::Install(r)) => self.updater.install(ctx, r),
+            Some(Act::Install(r)) => {
+                self.updater.auto = false;
+                self.updater.install(ctx, r);
+            }
             Some(Act::Skip(v)) => {
                 self.settings.skipped_update = Some(v);
                 self.updater.dialog = false;
@@ -2473,19 +2548,7 @@ fn setting_row(ui: &mut egui::Ui, p: &Palette, title: &str, desc: &str, control:
 impl eframe::App for HematiteApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.apply_theme(ctx);
-        if let Some(result) = self.updater.take_result() {
-            let manual = self.updater.manual;
-            match result {
-                Status::Available(r) => {
-                    if manual || self.settings.skipped_update.as_deref() != Some(r.version.as_str()) {
-                        self.updater.dialog = true;
-                    }
-                }
-                Status::UpToDate if manual => self.toast(format!("Hematite {} is up to date.", crate::VERSION), false),
-                Status::Failed { error, .. } if manual => self.toast(error, true),
-                _ => {}
-            }
-        }
+        self.update_logic(ctx);
         if let Some(s) = &mut self.session {
             let finished = s.poll();
             if finished {
