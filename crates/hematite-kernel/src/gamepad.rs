@@ -261,7 +261,8 @@ const fn ioc_read(nr: u64, size: u64) -> u64 {
 /// What opening an input device found.
 enum Probe {
     Pad(Box<Device>),
-    NotPad,
+    /// Not a gamepad: the inode of the device that was checked.
+    NotPad(u64),
     /// Couldn't open it (yet): try again on the next scan.
     Unavailable,
 }
@@ -284,8 +285,14 @@ fn open_gamepad(path: &std::path::Path) -> Probe {
     }
     let is_pad = keys[(BTN_SOUTH / 8) as usize] & (1 << (BTN_SOUTH % 8)) != 0;
     if !is_pad {
+        // Remember the device actually checked, not whatever the path names.
+        let ino = {
+            use std::os::unix::fs::MetadataExt;
+            let f = std::mem::ManuallyDrop::new(unsafe { <std::fs::File as std::os::fd::FromRawFd>::from_raw_fd(fd) });
+            f.metadata().map_or(0, |m| m.ino())
+        };
         unsafe { close(fd) };
-        return Probe::NotPad;
+        return Probe::NotPad(ino);
     }
     let mut state = PadState::default();
     for code in [ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ, ABS_HAT0X, ABS_HAT0Y] {
@@ -341,7 +348,7 @@ fn rescan(pads: &mut Pads) {
         }
         match open_gamepad(&p) {
             Probe::Pad(d) => pads.devices.push(*d),
-            Probe::NotPad => pads.not_pads.push((p, ino)),
+            Probe::NotPad(checked) => pads.not_pads.push((p, checked)),
             Probe::Unavailable => {}
         }
     }

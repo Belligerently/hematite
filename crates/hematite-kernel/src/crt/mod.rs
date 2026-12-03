@@ -1856,6 +1856,12 @@ unsafe extern "win64" fn _lseeki64(fd: i32, off: i64, whence: i32) -> i64 {
 /// Descriptors made by `_open_osfhandle` and the Win32 handle each owns.
 static OSF: Mutex<Option<HashMap<i32, usize>>> = Mutex::new(None);
 
+/// Held across each descriptor operation that adopts, closes or replaces a
+/// descriptor (`_open_osfhandle`, `_close`, `_dup2`, `fclose`, `freopen`),
+/// so the table and the host's descriptor numbers change together: no
+/// other such operation can reuse a number between the two.
+pub(crate) static FD_OPS: Mutex<()> = Mutex::new(());
+
 /// A descriptor is about to be closed (`_close`, `fclose`, `_dup2` over it):
 /// take the handle it owns out of the table. Call this *before* closing the
 /// descriptor, so its number can't be reused (and re-registered) by another
@@ -1892,6 +1898,7 @@ extern "win64" fn _open_osfhandle(h: usize, _flags: i32) -> i32 {
     if let Some(fd) = crate::handles::std_fd_of(h) {
         return fd;
     }
+    let _ops = FD_OPS.lock().unwrap_or_else(|e| e.into_inner());
     match crate::files::raw_fd(h) {
         Some(fd) => {
             let fd = unsafe { crate::sys::dup(fd) };

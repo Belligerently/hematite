@@ -201,6 +201,9 @@ struct Source {
     /// Source frames consumed, fractional (SamplesPlayed counts source
     /// samples, not output frames).
     played: f64,
+    /// The last buffer had END_OF_STREAM: an empty queue is expected, not
+    /// starvation (for the trace). Cleared when new audio is submitted.
+    ended: bool,
     /// Events for buffers flushed between passes.
     pending: Vec<Event>,
 }
@@ -226,7 +229,9 @@ unsafe fn mix_source(src: &mut Source, out: &mut [f32], frames: usize, out_rate:
     let mut i = 0;
     while i < frames {
         let Some(buf) = src.buffers.front_mut() else {
-            STARVED.fetch_add((frames - i) as u64, Ordering::Relaxed);
+            if !src.ended {
+                STARVED.fetch_add((frames - i) as u64, Ordering::Relaxed);
+            }
             break;
         };
         if !buf.started {
@@ -246,6 +251,8 @@ unsafe fn mix_source(src: &mut Source, out: &mut [f32], frames: usize, out_rate:
             }
             let done = src.buffers.pop_front().expect("current buffer");
             events.push(Event::BufferEnd(done.context));
+            src.ended = done.end_of_stream;
+            src.ended = done.end_of_stream;
             if done.end_of_stream {
                 events.push(Event::StreamEnd);
             }
@@ -552,6 +559,7 @@ unsafe extern "win64" fn s_submit(this: u64, buffer: *const XBuffer, _wma: u64) 
         }
         SUBMITTED.fetch_add((end - begin) as u64, Ordering::Relaxed);
         SUBMITS.fetch_add(1, Ordering::Relaxed);
+        s.ended = false;
         s.buffers.push_back(Buffer {
             data: b.data,
             begin,
@@ -734,6 +742,7 @@ unsafe extern "win64" fn e_create_source_voice(
             pos: 0.0,
             samples_played: 0,
             played: 0.0,
+            ended: false,
             pending: Vec::new(),
         }),
     );
@@ -1089,6 +1098,7 @@ mod tests {
             pos: 0.0,
             samples_played: 0,
             played: 0.0,
+            ended: false,
             pending: Vec::new(),
         }
     }
