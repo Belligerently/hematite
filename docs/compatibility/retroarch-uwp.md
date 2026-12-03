@@ -36,6 +36,8 @@ distributed by the libretro project. Hematite never redistributes it.
 
 | After the cores pass | 461 / 463 (99.6%) | **Loads and runs its cores.** `Load Core` lists the package's 184 cores, and the 2048 core (no content needed) starts and plays through Direct3D 11 with keyboard input. `LoadLibrary` now honors paths (RetroArch passes the core's full path). The cores are MinGW builds, so they import classic `msvcrt.dll` and some older Windows functions; with those added, **125 of the 184** have every import covered (from 3), including Snes9x, bsnes, mGBA, Gambatte, FCEUmm, Nestopia, Genesis Plus GX, PicoDrive, FBNeo, MAME 2003-Plus, Stella and Mednafen PSX. 21 cores use desktop OpenGL (`opengl32.dll`), which Hematite doesn't have. |
 
+| After the second cores pass | 461 / 463 (99.6%) | **First games.** 28 more cores have every import (**153 of 184**): Atari 800, BlastEm, blueMSX, ScummVM, PrBoom, TIC-80, Hatari, PUAE, DeSmuME 2015, Fuse and others. RetroArch's own **Online Updater** works (it failed on a `CreateDirectory` error code): *Update Core Info Files* fills in core names and Contentless Cores, and *Core System Files Downloader* fetches game data. Mr.Boom, Rick Dangerous and Cave Story start and reach their title screens. Left: 21 cores need desktop OpenGL; 10 large ones (the MAME family, Flycast, DOSBox, SwanStation, EasyRPG) are 12–48 functions short. |
+
 Next: games through the cores (content from the USB drive, saves and save states).
 
 ## Running it today

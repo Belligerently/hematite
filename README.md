@@ -86,7 +86,8 @@ Real-world progress is tracked per title. RetroArch's UWP build runs as an
 Xbox on its Direct3D 11 renderer (or on GL ES as a Windows PC), takes
 keyboard, mouse and gamepad input and plays audio, with 461 of its 463
 imports answered by Hematite; only Direct3D 12 is left. It loads and runs
-its libretro cores: 125 of the 184 it ships have every import covered (see
+its libretro cores: 153 of the 184 it ships have every import covered, and
+games such as Mr.Boom, Rick Dangerous and Cave Story start (see
 [docs/compatibility/retroarch-uwp.md](docs/compatibility/retroarch-uwp.md)).
 
 ## Getting Hematite

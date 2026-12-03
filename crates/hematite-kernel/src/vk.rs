@@ -30,6 +30,9 @@ pub(crate) struct Gpu {
     pool: vk::CommandPool,
     memory: vk::PhysicalDeviceMemoryProperties,
     pub limits: vk::PhysicalDeviceLimits,
+    /// The most descriptors one push-descriptor set may hold (32 on most
+    /// drivers); bigger layouts use descriptor sets from a pool.
+    pub max_push_descriptors: u32,
     pub features: vk::PhysicalDeviceFeatures,
     pub name: String,
     pub vendor: u32,
@@ -50,10 +53,11 @@ struct Recording {
     retired: Vec<Retired>,
 }
 
-enum Retired {
+pub(crate) enum Retired {
     Image(vk::Image, vk::DeviceMemory),
     Buffer(vk::Buffer, vk::DeviceMemory),
     View(vk::ImageView),
+    Pool(vk::DescriptorPool),
 }
 
 /// What a render pass draws into.
@@ -172,6 +176,15 @@ impl Gpu {
             ..Default::default()
         };
         let mut v13 = vk::PhysicalDeviceVulkan13Features::default().dynamic_rendering(true);
+        // Draw parameters (BaseInstance), for SV_InstanceID.
+        let draw_parameters = {
+            let mut v11 = vk::PhysicalDeviceVulkan11Features::default();
+            let mut f2 = vk::PhysicalDeviceFeatures2::default().push_next(&mut v11);
+            instance.get_physical_device_features2(physical, &mut f2);
+            v11.shader_draw_parameters == vk::TRUE
+        };
+        crate::d3d11::spirv::DRAW_PARAMETERS.store(draw_parameters, std::sync::atomic::Ordering::Relaxed);
+        let mut v11 = vk::PhysicalDeviceVulkan11Features::default().shader_draw_parameters(draw_parameters);
         let priorities = [1.0f32];
         let queues = [vk::DeviceQueueCreateInfo::default()
             .queue_family_index(family)
@@ -187,7 +200,8 @@ impl Gpu {
                     .queue_create_infos(&queues)
                     .enabled_extension_names(&dev_exts)
                     .enabled_features(&features)
-                    .push_next(&mut v13),
+                    .push_next(&mut v13)
+                    .push_next(&mut v11),
                 None,
             )
             .map_err(|e| format!("vkCreateDevice: {e}"))?;
@@ -207,6 +221,12 @@ impl Gpu {
             .max()
             .unwrap_or(0);
         let push = ash::khr::push_descriptor::Device::new(&instance, &device);
+        let max_push_descriptors = {
+            let mut pd = vk::PhysicalDevicePushDescriptorPropertiesKHR::default();
+            let mut p2 = vk::PhysicalDeviceProperties2::default().push_next(&mut pd);
+            instance.get_physical_device_properties2(physical, &mut p2);
+            pd.max_push_descriptors
+        };
         let swapchain_fn = swapchain.then(|| ash::khr::swapchain::Device::new(&instance, &device));
         Ok(Gpu {
             entry,
@@ -220,6 +240,7 @@ impl Gpu {
             pool,
             memory,
             limits: props.limits,
+            max_push_descriptors,
             features,
             name,
             vendor: props.vendor_id,
@@ -615,12 +636,13 @@ impl Gpu {
                     self.device.free_memory(m, None);
                 }
                 Retired::View(v) => self.device.destroy_image_view(v, None),
+                Retired::Pool(p) => self.device.destroy_descriptor_pool(p, None),
             }
         }
     }
 
     /// Destroy now, or after the recording that may use it has run.
-    fn retire(&self, r: Retired) {
+    pub(crate) fn retire(&self, r: Retired) {
         let mut rec = self.rec.lock().unwrap_or_else(|e| e.into_inner());
         if rec.cb.is_some() {
             rec.retired.push(r);

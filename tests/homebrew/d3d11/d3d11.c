@@ -272,6 +272,85 @@ static void textured(ID3D11Device *dev, ID3D11DeviceContext *ctx) {
     ID3D11Texture2D_Release(rt);
 }
 
+/* 16 textures and 16 samplers in one pixel shader: more descriptors than
+ * Vulkan drivers push at once (32), so the draw takes a descriptor set
+ * from a pool instead. Each texture adds 8 to red; only the last has green. */
+static void many_resources(ID3D11Device *dev, ID3D11DeviceContext *ctx) {
+    ID3D11Texture2D *rt = texture(dev, 16, 16, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, NULL);
+    ID3D11RenderTargetView *rtv = NULL;
+    ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)rt, NULL, &rtv);
+    ID3D11Texture2D *tex[16];
+    ID3D11ShaderResourceView *srv[16];
+    ID3D11SamplerState *smp[16];
+    D3D11_SAMPLER_DESC sd = {D3D11_FILTER_MIN_MAG_MIP_POINT, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_CLAMP,
+                             D3D11_TEXTURE_ADDRESS_CLAMP, 0, 1, D3D11_COMPARISON_NEVER, {0, 0, 0, 0}, 0, D3D11_FLOAT32_MAX};
+    int made = 0;
+    for (int k = 0; k < 16; k++) {
+        UINT32 texel = 0xff000008u | (k == 15 ? 0x0000ff00u : 0); /* R = 8, A = 255; G on the last */
+        tex[k] = texture(dev, 1, 1, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, &texel);
+        srv[k] = NULL;
+        smp[k] = NULL;
+        if (tex[k] && SUCCEEDED(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)tex[k], NULL, &srv[k])) &&
+            SUCCEEDED(ID3D11Device_CreateSamplerState(dev, &sd, &smp[k])))
+            made++;
+    }
+    CHECK(made == 16);
+    float params[8] = {1, 1, 1, 1, 0, 0, 0, 0}; /* tint, offset */
+    D3D11_BUFFER_DESC cbd = {sizeof params, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
+    D3D11_SUBRESOURCE_DATA cinit = {params, 0, 0};
+    ID3D11Buffer *cb = NULL;
+    CHECK(SUCCEEDED(ID3D11Device_CreateBuffer(dev, &cbd, &cinit, &cb)) && cb);
+    ID3D11VertexShader *vs = NULL;
+    ID3D11PixelShader *ps = NULL;
+    CHECK(SUCCEEDED(ID3D11Device_CreateVertexShader(dev, tex_vs, sizeof tex_vs, NULL, &vs)));
+    CHECK(SUCCEEDED(ID3D11Device_CreatePixelShader(dev, many_ps, sizeof many_ps, NULL, &ps)) && ps);
+    D3D11_INPUT_ELEMENT_DESC el[2] = {
+        {"POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 8, D3D11_INPUT_PER_VERTEX_DATA, 0},
+    };
+    ID3D11InputLayout *layout = NULL;
+    CHECK(SUCCEEDED(ID3D11Device_CreateInputLayout(dev, el, 2, tex_vs, sizeof tex_vs, &layout)));
+    float quad[16] = {-1, 1, 0, 0, 1, 1, 1, 0, -1, -1, 0, 1, 1, -1, 1, 1};
+    D3D11_BUFFER_DESC vbd = {sizeof quad, D3D11_USAGE_IMMUTABLE, D3D11_BIND_VERTEX_BUFFER, 0, 0, 0};
+    D3D11_SUBRESOURCE_DATA vinit = {quad, 0, 0};
+    ID3D11Buffer *vb = NULL;
+    CHECK(SUCCEEDED(ID3D11Device_CreateBuffer(dev, &vbd, &vinit, &vb)));
+
+    ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv, NULL);
+    D3D11_VIEWPORT vp = {0, 0, 16, 16, 0, 1};
+    ID3D11DeviceContext_RSSetViewports(ctx, 1, &vp);
+    ID3D11DeviceContext_IASetInputLayout(ctx, layout);
+    ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    UINT stride = 16, offset = 0;
+    ID3D11DeviceContext_IASetVertexBuffers(ctx, 0, 1, &vb, &stride, &offset);
+    ID3D11DeviceContext_VSSetShader(ctx, vs, NULL, 0);
+    ID3D11DeviceContext_VSSetConstantBuffers(ctx, 0, 1, &cb);
+    ID3D11DeviceContext_PSSetShader(ctx, ps, NULL, 0);
+    ID3D11DeviceContext_PSSetConstantBuffers(ctx, 0, 1, &cb);
+    ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 16, srv);
+    ID3D11DeviceContext_PSSetSamplers(ctx, 0, 16, smp);
+    for (int i = 0; i < 3; i++) /* several draws: one pool each */
+        ID3D11DeviceContext_Draw(ctx, 4, 0);
+
+    UINT32 px = read_pixel(dev, ctx, rt, 8, 8);
+    printf("     34 descriptors: %08x\n", (unsigned)px);
+    CHECK(close_to(px & 0xff, 128) && ((px >> 8) & 0xff) == 255 && ((px >> 16) & 0xff) == 0 && (px >> 24) == 255);
+
+    ID3D11DeviceContext_ClearState(ctx);
+    ID3D11Buffer_Release(vb);
+    ID3D11InputLayout_Release(layout);
+    ID3D11PixelShader_Release(ps);
+    ID3D11VertexShader_Release(vs);
+    ID3D11Buffer_Release(cb);
+    for (int k = 0; k < 16; k++) {
+        if (smp[k]) ID3D11SamplerState_Release(smp[k]);
+        if (srv[k]) ID3D11ShaderResourceView_Release(srv[k]);
+        if (tex[k]) ID3D11Texture2D_Release(tex[k]);
+    }
+    ID3D11RenderTargetView_Release(rtv);
+    ID3D11Texture2D_Release(rt);
+}
+
 /* Sprites the way 2D renderers draw them: one point each (position and
  * size), expanded into a quad by a geometry shader. */
 static void sprites(ID3D11Device *dev, ID3D11DeviceContext *ctx) {
@@ -351,6 +430,7 @@ int main(void) {
     basics(dev, ctx);
     triangle(dev, ctx);
     textured(dev, ctx);
+    many_resources(dev, ctx);
     sprites(dev, ctx);
     ID3D11DeviceContext_Release(ctx);
     CHECK(ID3D11Device_Release(dev) == 0);

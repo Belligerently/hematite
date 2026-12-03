@@ -687,7 +687,7 @@ pub(crate) mod compiler;
 mod context;
 mod dxbc;
 pub(crate) mod dxgi;
-mod spirv;
+pub(crate) mod spirv;
 
 class!(device_class, {
     let mut names: Vec<&'static str> = DEVICE_METHODS.to_vec();
