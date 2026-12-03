@@ -1,6 +1,6 @@
 name: Daily release
 
-# Every day at 08:00 New York time, release main if it changed since the last
+# Every day at 07:47 New York time, release main if it changed since the last
 # release and CI passed on it. Versions are the date (YYYY.M.D, e.g.
 # 2026.12.3 on December 3rd). See build-support/daily-release.sh and
 # DEVELOPER.md, "Versioning and releases". Steps:
@@ -12,10 +12,8 @@ name: Daily release
 # Run it by hand with "dry run" to see what it would do.
 on:
   schedule:
-    # 08:00 Eastern is 13:00 UTC in winter (EST) and 12:00 UTC in summer
-    # (EDT): both run, and each checks which one is 08:00 today.
-    - cron: "0 13 * * *"
-    - cron: "0 12 * * *"
+    - cron: "47 7 * * *"
+      timezone: "America/New_York"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -48,8 +46,6 @@ jobs:
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
-          SCHEDULE: ${{ github.event.schedule }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           skip() {
@@ -57,15 +53,6 @@ jobs:
             echo "go=false" >> "$GITHUB_OUTPUT"
             exit 0
           }
-          if [ "$EVENT" = "schedule" ]; then
-            # Which UTC run is 08:00 in New York today (a late start still
-            # counts: this goes by the schedule, not the clock).
-            case "$(TZ=America/New_York date +%z)" in
-              -0500) want="0 13 * * *" ;;
-              *) want="0 12 * * *" ;;
-            esac
-            [ "$SCHEDULE" = "$want" ] || skip "The other daylight-saving slot; nothing to do."
-          fi
           build-support/daily-release.sh plan | tee plan.txt
           grep -E '^(version|next)=' plan.txt >> "$GITHUB_OUTPUT"
           grep -q '^go=true$' plan.txt || skip "$(sed -n 's/^reason=//p' plan.txt)"

@@ -298,10 +298,9 @@ once a day, so the date is enough.
   `hematite --version`, the app sidebar and the first line of every console
   run show it.
 
-**Daily releases.** `.github/workflows/daily-release.yml` runs every day at
-08:00 New York time (it's scheduled at both 12:00 and 13:00 UTC and each run
-checks which one is 08:00 under daylight-saving rules). Its decisions live in
-`build-support/daily-release.sh`, which can be tried locally
+**Daily releases.** `.github/workflows/daily-release.yml` is scheduled for
+07:47 New York time every day, including across daylight-saving changes.
+Its decisions live in `build-support/daily-release.sh`, which can be tried locally
 (`build-support/daily-release.sh plan`; `HEMATITE_TODAY=2026-12-31` pretends
 it's another day). It:
 
