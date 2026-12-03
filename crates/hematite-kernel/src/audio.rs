@@ -879,6 +879,9 @@ unsafe fn mix_pass_locked(out_rate: u32, frames: usize) -> Vec<f32> {
             }
         })
         .unwrap_or_default();
+        // Counted for the trace whether or not the voice has a callback.
+        let ends = events.iter().filter(|e| matches!(e, Event::BufferEnd(_))).count();
+        ENDS.fetch_add(ends as u64, Ordering::Relaxed);
         if callback == 0 {
             continue;
         }
@@ -889,7 +892,6 @@ unsafe fn mix_pass_locked(out_rate: u32, frames: usize) -> Vec<f32> {
                     f(callback, ctx);
                 }
                 Event::BufferEnd(ctx) => {
-                    ENDS.fetch_add(1, Ordering::Relaxed);
                     let f: unsafe extern "win64" fn(u64, u64) = std::mem::transmute(call(callback, 4));
                     f(callback, ctx);
                 }

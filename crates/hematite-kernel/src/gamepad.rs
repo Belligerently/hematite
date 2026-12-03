@@ -276,8 +276,13 @@ fn open_gamepad(path: &std::path::Path) -> Probe {
         return Probe::Unavailable;
     }
     let mut keys = [0u8; 96]; // KEY_MAX / 8
-    let is_pad = unsafe { ioctl(fd, ioc_read(0x20 + EV_KEY as u64, keys.len() as u64), keys.as_mut_ptr()) } >= 0
-        && keys[(BTN_SOUTH / 8) as usize] & (1 << (BTN_SOUTH % 8)) != 0;
+                              // A failed query (EINTR, say) isn't an answer: try again next scan
+                              // rather than remembering the device as "not a gamepad".
+    if unsafe { ioctl(fd, ioc_read(0x20 + EV_KEY as u64, keys.len() as u64), keys.as_mut_ptr()) } < 0 {
+        unsafe { close(fd) };
+        return Probe::Unavailable;
+    }
+    let is_pad = keys[(BTN_SOUTH / 8) as usize] & (1 << (BTN_SOUTH % 8)) != 0;
     if !is_pad {
         unsafe { close(fd) };
         return Probe::NotPad;

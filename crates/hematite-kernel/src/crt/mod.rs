@@ -1867,6 +1867,17 @@ pub(crate) fn osf_take(fd: i32) -> Option<usize> {
         .and_then(|m| m.remove(&fd))
 }
 
+/// Give the handle back to `fd` (an operation that would have closed it
+/// failed, so `fd` is still open and its number can't have been reused).
+pub(crate) fn osf_restore(fd: i32, h: Option<usize>) {
+    if let Some(h) = h {
+        OSF.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_with(HashMap::new)
+            .insert(fd, h);
+    }
+}
+
 /// Close the Win32 handle a descriptor owned (as on Windows, it closes with it).
 pub(crate) fn osf_close(h: Option<usize>) {
     if let Some(h) = h {
