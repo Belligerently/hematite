@@ -1856,14 +1856,19 @@ unsafe extern "win64" fn _lseeki64(fd: i32, off: i64, whence: i32) -> i64 {
 /// Descriptors made by `_open_osfhandle` and the Win32 handle each owns.
 static OSF: Mutex<Option<HashMap<i32, usize>>> = Mutex::new(None);
 
-/// A descriptor was closed (`_close` or `fclose`): as on Windows, the handle
-/// it was made from is closed with it.
-pub(crate) fn osf_release(fd: i32) {
-    let h = OSF
-        .lock()
+/// A descriptor is about to be closed (`_close`, `fclose`, `_dup2` over it):
+/// take the handle it owns out of the table. Call this *before* closing the
+/// descriptor, so its number can't be reused (and re-registered) by another
+/// thread in between; then close the handle with [`osf_close`].
+pub(crate) fn osf_take(fd: i32) -> Option<usize> {
+    OSF.lock()
         .unwrap_or_else(|e| e.into_inner())
         .as_mut()
-        .and_then(|m| m.remove(&fd));
+        .and_then(|m| m.remove(&fd))
+}
+
+/// Close the Win32 handle a descriptor owned (as on Windows, it closes with it).
+pub(crate) fn osf_close(h: Option<usize>) {
     if let Some(h) = h {
         crate::handles::close(h);
     }

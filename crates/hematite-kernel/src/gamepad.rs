@@ -240,10 +240,12 @@ struct Pads {
     devices: Vec<Device>,
     last_scan: Option<Instant>,
     /// Input devices already found not to be gamepads (keyboards, mice,
-    /// buttons...). Closing an input device is slow (the kernel waits for
-    /// its readers), so they aren't opened again on every rescan; one that
-    /// disappears is forgotten, so a new device on its node is checked.
-    not_pads: Vec<PathBuf>,
+    /// buttons...), by node path and inode. Closing an input device is slow
+    /// (the kernel waits for its readers), so they aren't opened again on
+    /// every rescan. A node that disappears or is recreated (another inode)
+    /// is checked again; one that couldn't be opened (permissions not set
+    /// yet after hotplug) isn't remembered.
+    not_pads: Vec<(PathBuf, u64)>,
 }
 
 static PADS: Mutex<Pads> = Mutex::new(Pads {
@@ -256,19 +258,29 @@ const fn ioc_read(nr: u64, size: u64) -> u64 {
     (2 << 30) | (size << 16) | ((b'E' as u64) << 8) | nr
 }
 
-/// Open `path` if it's a gamepad.
-fn open_gamepad(path: &std::path::Path) -> Option<Device> {
-    let c = CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
+/// What opening an input device found.
+enum Probe {
+    Pad(Box<Device>),
+    NotPad,
+    /// Couldn't open it (yet): try again on the next scan.
+    Unavailable,
+}
+
+/// Open `path` and keep it if it's a gamepad.
+fn open_gamepad(path: &std::path::Path) -> Probe {
+    let Ok(c) = CString::new(path.as_os_str().as_encoded_bytes()) else {
+        return Probe::Unavailable;
+    };
     let fd = unsafe { open(c.as_ptr(), O_RDONLY | O_NONBLOCK | O_CLOEXEC) };
     if fd < 0 {
-        return None;
+        return Probe::Unavailable;
     }
     let mut keys = [0u8; 96]; // KEY_MAX / 8
     let is_pad = unsafe { ioctl(fd, ioc_read(0x20 + EV_KEY as u64, keys.len() as u64), keys.as_mut_ptr()) } >= 0
         && keys[(BTN_SOUTH / 8) as usize] & (1 << (BTN_SOUTH % 8)) != 0;
     if !is_pad {
         unsafe { close(fd) };
-        return None;
+        return Probe::NotPad;
     }
     let mut state = PadState::default();
     for code in [ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ, ABS_HAT0X, ABS_HAT0Y] {
@@ -290,11 +302,11 @@ fn open_gamepad(path: &std::path::Path) -> Option<Device> {
     unsafe { ioctl(fd, ioc_read(0x06, name.len() as u64), name.as_mut_ptr()) };
     let name = String::from_utf8_lossy(name.split(|&b| b == 0).next().unwrap_or(&[])).into_owned();
     eprintln!("hematite: gamepad connected: {name} ({})", path.display());
-    Some(Device {
+    Probe::Pad(Box::new(Device {
         fd,
         path: path.to_path_buf(),
         state,
-    })
+    }))
 }
 
 fn rescan(pads: &mut Pads) {
@@ -311,17 +323,21 @@ fn rescan(pads: &mut Pads) {
             .and_then(|n| n.to_string_lossy().trim_start_matches("event").parse::<u32>().ok())
             .unwrap_or(u32::MAX)
     });
-    pads.not_pads.retain(|p| paths.contains(p));
-    for p in paths {
+    use std::os::unix::fs::MetadataExt;
+    let inode = |p: &std::path::Path| std::fs::metadata(p).map_or(0, |m| m.ino());
+    let current: Vec<(PathBuf, u64)> = paths.iter().map(|p| (p.clone(), inode(p))).collect();
+    pads.not_pads.retain(|known| current.contains(known));
+    for (p, ino) in current {
         if pads.devices.len() >= 4 {
             break;
         }
-        if pads.devices.iter().any(|d| d.path == p) || pads.not_pads.contains(&p) {
+        if pads.devices.iter().any(|d| d.path == p) || pads.not_pads.iter().any(|(q, i)| *q == p && *i == ino) {
             continue;
         }
         match open_gamepad(&p) {
-            Some(d) => pads.devices.push(d),
-            None => pads.not_pads.push(p),
+            Probe::Pad(d) => pads.devices.push(*d),
+            Probe::NotPad => pads.not_pads.push((p, ino)),
+            Probe::Unavailable => {}
         }
     }
 }
