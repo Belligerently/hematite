@@ -241,7 +241,9 @@ unsafe extern "win64" fn _close(fd: i32) -> i32 {
     if (0..3).contains(&fd) {
         return 0;
     }
-    errno_of(libc::close(fd))
+    let r = errno_of(libc::close(fd));
+    super::osf_release(fd);
+    r
 }
 unsafe extern "win64" fn _filelengthi64(fd: i32) -> i64 {
     if fd < 0 {
@@ -1285,6 +1287,34 @@ mod tests {
         assert_eq!(radix_text(0, 10).unwrap(), "0");
         assert!(radix_text(1, 1).is_none());
         assert_eq!(div(-7, 2), ((-3i32) as u32 as u64) | ((-1i32 as u32 as u64) << 32));
+    }
+
+    #[test]
+    fn osf_descriptor_owns_its_handle() {
+        type CreateFileW = unsafe extern "win64" fn(*const u16, u32, u32, usize, u32, u32, usize) -> usize;
+        type OpenOsf = extern "win64" fn(usize, i32) -> i32;
+        type GetOsf = extern "win64" fn(i32) -> isize;
+        let path = std::env::temp_dir().join(format!("hematite-osf-{}", std::process::id()));
+        std::fs::write(&path, b"x").unwrap();
+        let w: Vec<u16> = path
+            .display()
+            .to_string()
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        unsafe {
+            let create: CreateFileW = std::mem::transmute(crate::kernel32::resolve("CreateFileW").unwrap());
+            let open: OpenOsf = std::mem::transmute(crate::crt::resolve("_open_osfhandle").unwrap());
+            let get: GetOsf = std::mem::transmute(crate::crt::resolve("_get_osfhandle").unwrap());
+            let h = create(w.as_ptr(), 0x8000_0000, 1, 0, 3, 0, 0); // GENERIC_READ, OPEN_EXISTING
+            assert!(crate::files::raw_fd(h).is_some());
+            let fd = open(h, 0);
+            assert!(fd > 2);
+            assert_eq!(get(fd) as usize, h); // the handle stays usable
+            assert_eq!(_close(fd), 0);
+            assert!(crate::files::raw_fd(h).is_none()); // and closes with the descriptor
+        }
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

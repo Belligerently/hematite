@@ -21,7 +21,7 @@
 
 use std::collections::VecDeque;
 use std::ffi::{c_char, c_void, CString};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -225,7 +225,10 @@ unsafe fn mix_source(src: &mut Source, out: &mut [f32], frames: usize, out_rate:
     let ch = src.format.channels;
     let mut i = 0;
     while i < frames {
-        let Some(buf) = src.buffers.front_mut() else { break };
+        let Some(buf) = src.buffers.front_mut() else {
+            STARVED.fetch_add((frames - i) as u64, Ordering::Relaxed);
+            break;
+        };
         if !buf.started {
             buf.started = true;
             src.pos = buf.begin as f64;
@@ -547,6 +550,8 @@ unsafe extern "win64" fn s_submit(this: u64, buffer: *const XBuffer, _wma: u64) 
         if b.data == 0 || end <= begin {
             return XAUDIO2_E_INVALID_CALL;
         }
+        SUBMITTED.fetch_add((end - begin) as u64, Ordering::Relaxed);
+        SUBMITS.fetch_add(1, Ordering::Relaxed);
         s.buffers.push_back(Buffer {
             data: b.data,
             begin,
@@ -884,6 +889,7 @@ unsafe fn mix_pass_locked(out_rate: u32, frames: usize) -> Vec<f32> {
                     f(callback, ctx);
                 }
                 Event::BufferEnd(ctx) => {
+                    ENDS.fetch_add(1, Ordering::Relaxed);
                     let f: unsafe extern "win64" fn(u64, u64) = std::mem::transmute(call(callback, 4));
                     f(callback, ctx);
                 }
@@ -1004,6 +1010,37 @@ fn open_output(rate: u32) -> Option<Output> {
 
 static MIXER_RUNNING: AtomicBool = AtomicBool::new(false);
 
+/// `HEMATITE_AUDIO_TRACE=1`: once a second, how much of the output had no
+/// queued audio (a title that can't keep up, or is stalled elsewhere),
+/// the queue lengths, and what was submitted and finished.
+fn audio_trace() {
+    static ON: OnceLock<bool> = OnceLock::new();
+    static PASSES: AtomicU64 = AtomicU64::new(0);
+    if !*ON.get_or_init(|| std::env::var_os("HEMATITE_AUDIO_TRACE").is_some()) {
+        return;
+    }
+    if !(PASSES.fetch_add(1, Ordering::Relaxed) + 1).is_multiple_of(100) {
+        return;
+    }
+    let queued: Vec<usize> = engine()
+        .sources
+        .iter()
+        .filter_map(|&v| unsafe { with_source(v, |s| s.buffers.len()) })
+        .collect();
+    eprintln!(
+        "hematite: audio: {} frames starved in the last second; queued {:?}; {} frames submitted in {} buffers; {} buffer ends",
+        STARVED.swap(0, Ordering::Relaxed),
+        queued,
+        SUBMITTED.swap(0, Ordering::Relaxed),
+        SUBMITS.swap(0, Ordering::Relaxed),
+        ENDS.swap(0, Ordering::Relaxed)
+    );
+}
+static STARVED: AtomicU64 = AtomicU64::new(0);
+static SUBMITTED: AtomicU64 = AtomicU64::new(0);
+static SUBMITS: AtomicU64 = AtomicU64::new(0);
+static ENDS: AtomicU64 = AtomicU64::new(0);
+
 /// The mixer thread (a guest thread: callbacks run guest code).
 unsafe extern "win64" fn mixer_main(_param: u64) -> u32 {
     MIXER_RUNNING.store(true, Ordering::Release);
@@ -1018,6 +1055,7 @@ unsafe extern "win64" fn mixer_main(_param: u64) -> u32 {
             continue;
         }
         let samples = mix_pass(rate, frames);
+        audio_trace();
         match &output {
             Some(o) => {
                 let mut err = 0;

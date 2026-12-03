@@ -1853,21 +1853,56 @@ unsafe extern "win64" fn _lseeki64(fd: i32, off: i64, whence: i32) -> i64 {
     r
 }
 
-/// Give a Win32 file HANDLE a CRT file descriptor (a dup of its host fd).
+/// Descriptors made by `_open_osfhandle` and the Win32 handle each owns.
+static OSF: Mutex<Option<HashMap<i32, usize>>> = Mutex::new(None);
+
+/// A descriptor was closed (`_close` or `fclose`): as on Windows, the handle
+/// it was made from is closed with it.
+pub(crate) fn osf_release(fd: i32) {
+    let h = OSF
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_mut()
+        .and_then(|m| m.remove(&fd));
+    if let Some(h) = h {
+        crate::handles::close(h);
+    }
+}
+
+/// Give a Win32 file HANDLE a CRT file descriptor (a copy of its host
+/// descriptor). The descriptor owns the handle: `_get_osfhandle` returns
+/// it, and closing the descriptor (or a FILE* made from it) closes it.
 extern "win64" fn _open_osfhandle(h: usize, _flags: i32) -> i32 {
     if let Some(fd) = crate::handles::std_fd_of(h) {
         return fd;
     }
     match crate::files::raw_fd(h) {
-        Some(fd) => unsafe { crate::sys::dup(fd) },
+        Some(fd) => {
+            let fd = unsafe { crate::sys::dup(fd) };
+            if fd >= 0 {
+                OSF.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get_or_insert_with(HashMap::new)
+                    .insert(fd, h);
+            }
+            fd
+        }
         None => {
             set_errno(9); // EBADF
             -1
         }
     }
 }
-/// Only the standard streams map back to handles.
+/// The handle a descriptor was made from (or a standard stream's).
 extern "win64" fn _get_osfhandle(fd: i32) -> isize {
+    if let Some(&h) = OSF
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|m| m.get(&fd))
+    {
+        return h as isize;
+    }
     match fd {
         0 => crate::handles::std_handle(-10i32 as u32).unwrap_or(usize::MAX) as isize,
         1 => crate::handles::std_handle(-11i32 as u32).unwrap_or(usize::MAX) as isize,
