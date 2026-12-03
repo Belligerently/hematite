@@ -106,6 +106,7 @@ together and [docs/ROADMAP.md](docs/ROADMAP.md) for what's next.
 | `crates/hematite-cli` | `hematite` command and end-to-end tests |
 | `crates/hematite-gui` | Desktop app |
 | `build-support/version.rs` | Stamps the build version into the binaries |
+| `build-support/bundle-vkd3d.sh` | Copies vkd3d's Windows DLLs (from Fedora's MinGW packages, in a container) into a release archive's `dlls/` |
 | `tools/` | Maintenance scripts (logo geometry and assets) |
 | `tests/homebrew` | Windows test programs built from source with mingw |
 | `docs/compatibility` | Per-title findings (e.g. RetroArch) |
@@ -143,7 +144,8 @@ Most work on Hematite is implementing functions titles import. The loop is:
    | Keyboard mapping, gamepads (evdev), XInput | `keys.rs`, `gamepad.rs`, `input.rs` |
    | GL ES and EGL on the host (for ANGLE), generated wrappers | `gles.rs`, `gles_gen.rs` (`tools/gen_gles.py`) |
    | DXGI factory (no adapters yet) | `graphics.rs` |
-   | Direct3D 11 on Vulkan: device and resources, context and draws, DXGI, DXBC → SPIR-V, HLSL via vkd3d | `d3d11/` (`mod.rs`, `context.rs`, `dxgi.rs`, `dxbc.rs`, `spirv.rs`, `compiler.rs`), `vk.rs`, `unk.rs` (classic COM objects) |
+   | Functions MinGW-built DLLs (libretro cores) import: classic `msvcrt.dll` files and paths, waitable timers, volumes, `CryptGenRandom` | `crt/posix.rs`, `compat.rs` |
+| Direct3D 11 on Vulkan: device and resources, context and draws, DXGI, DXBC → SPIR-V, HLSL via vkd3d | `d3d11/` (`mod.rs`, `context.rs`, `dxgi.rs`, `dxbc.rs`, `spirv.rs`, `compiler.rs`), `vk.rs`, `unk.rs` (classic COM objects) |
    | XAudio2: voices, mixer thread, PulseAudio/PipeWire output | `audio.rs` |
    | Winsock (`ws2_32`) on Linux sockets | `net.rs` |
    | Network adapters (`iphlpapi`) | `iphlp.rs` |
@@ -199,7 +201,7 @@ a plausible success value and leave a comment explaining why.
 | `HEMATITE_D3D11=0` | Turn off Direct3D 11 (titles then see a PC without Direct3D) |
 | `HEMATITE_D3D11_STATS=1` | Print Vulkan submissions, render passes and other operations per frame every 120 frames |
 | `HEMATITE_DUMP_SHADERS=1` | Write each D3D11 shader's DXBC and translated SPIR-V to `hematite-shader-N.{dxbc,spv}` |
-| `HEMATITE_DLL_PATH=dir:dir` | More folders to search for guest DLLs (after the title's folder; mingw-w64's runtime folder is searched last) |
+| `HEMATITE_DLL_PATH=dir:dir` | More folders to search for guest DLLs (after the title's folder; then the `dlls` folder beside Hematite's binaries, then mingw-w64's runtime folder) |
 | `HEMATITE_USB_DRIVE=/path` | The folder titles see as the USB drive `E:\\` (default `~/.local/share/hematite/usb`; the desktop app passes its setting) |
 | `HEMATITE_AUDIO=off` | Mix audio silently (no audio server needed); `run --mute` sets it |
 | `HEMATITE_SCREENSHOT=frame.ppm` | Save a GL title's frame 3 s after its first (`HEMATITE_SCREENSHOT_MS` to change), and print the frame rate |

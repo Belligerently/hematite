@@ -34,14 +34,21 @@ distributed by the libretro project. Hematite never redistributes it.
 | After the system leftovers | 459 / 463 (99%) | Network adapters (`IPHLPAPI`, from Linux's interface list), file security (SIDs and ACLs, accepted without changing Linux permissions) and the free-threaded marshaler. Only graphics is left: `d3d12` and `D3DCompiler_47`. |
 | After Direct3D 11 | 461 / 463 (99.6%) | **Runs as an Xbox, on its Direct3D 11 renderer** (Ozone menu, 165 fps with vsync on a 165 Hz display, NVIDIA RTX 5070 Ti). Its HLSL is compiled by vkd3d's `libvkd3d-utils-1.dll` (Fedora: `mingw64-vkd3d`) through `D3DCompile`; its sprite geometry shader is translated with the rest. Left: `d3d12` (2). |
 
-Next: cores and content (loading a core DLL from the package, then a game).
+| After the cores pass | 461 / 463 (99.6%) | **Loads and runs its cores.** `Load Core` lists the package's 184 cores, and the 2048 core (no content needed) starts and plays through Direct3D 11 with keyboard input. `LoadLibrary` now honors paths (RetroArch passes the core's full path). The cores are MinGW builds, so they import classic `msvcrt.dll` and some older Windows functions; with those added, **125 of the 184** have every import covered (from 3), including Snes9x, bsnes, mGBA, Gambatte, FCEUmm, Nestopia, Genesis Plus GX, PicoDrive, FBNeo, MAME 2003-Plus, Stella and Mednafen PSX. 21 cores use desktop OpenGL (`opengl32.dll`), which Hematite doesn't have. |
+
+Next: games through the cores (content from the USB drive, saves and save states).
 
 ## Running it today
 
 Just press Play (or `hematite run RetroArch-msvc2019-UWP_x64.appx`). As an
 Xbox, RetroArch uses its Direct3D 11 renderer, which Hematite runs on
-Vulkan. It compiles its shaders at run time, which needs vkd3d's Windows
-build (Fedora: `sudo dnf install mingw64-vkd3d`).
+Vulkan. It compiles its shaders at run time with vkd3d's HLSL compiler,
+which release downloads include (`dlls/`); from source, install it
+(Fedora: `sudo dnf install mingw64-vkd3d`).
+
+**Cores:** *Load Core* lists the cores in the package. *Contentless Cores*
+(and core names instead of file names) need RetroArch's core info files:
+*Online Updater → Update Core Info Files*, as on an Xbox.
 
 **Games:** put them in the USB drive folder (*Settings → USB drive* in the
 app) and open them from *Load Content → E:\*. **Menu icons** come from
@@ -49,7 +56,7 @@ RetroArch's *Online Updater → Update Assets*, as on an Xbox; until then the
 Direct3D renderer leaves their places empty (as an Xbox does), and the GL
 renderer draws black squares (as Windows with ANGLE does).
 
-Without a Vulkan 1.3 GPU or vkd3d, run it as a **Windows PC** instead,
+Without a Vulkan 1.3 GPU, run it as a **Windows PC** instead,
 where it uses GL ES:
 
 - **Desktop app:** open RetroArch's page and set *Title settings → Run as*

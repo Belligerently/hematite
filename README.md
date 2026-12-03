@@ -39,9 +39,9 @@ shows exactly what each title needs and what's still missing.
 
 > [!IMPORTANT]
 > **Hematite is pre-alpha.** It runs test programs and real homebrew:
-> RetroArch's Xbox build reaches a usable menu on its own Direct3D 11
-> renderer, with sound, keyboard, mouse and gamepads. Running emulator cores
-> and games inside it is the next step, and retail games aren't supported.
+> RetroArch's Xbox build runs its menu and its cores on its own Direct3D 11
+> renderer, with sound, keyboard, mouse and gamepads. Playing games through
+> those cores is being tested now, and retail games aren't supported.
 > See the [roadmap](docs/ROADMAP.md).
 
 ## Features
@@ -85,7 +85,8 @@ shows exactly what each title needs and what's still missing.
 Real-world progress is tracked per title. RetroArch's UWP build runs as an
 Xbox on its Direct3D 11 renderer (or on GL ES as a Windows PC), takes
 keyboard, mouse and gamepad input and plays audio, with 461 of its 463
-imports answered by Hematite; only Direct3D 12 is left (see
+imports answered by Hematite; only Direct3D 12 is left. It loads and runs
+its libretro cores: 125 of the 184 it ships have every import covered (see
 [docs/compatibility/retroarch-uwp.md](docs/compatibility/retroarch-uwp.md)).
 
 ## Getting Hematite
@@ -93,8 +94,9 @@ imports answered by Hematite; only Direct3D 12 is left (see
 **Download** the latest x86-64 Linux build from
 [Releases](https://github.com/Belligerently/hematite/releases/latest). It
 needs glibc 2.39 or newer (Ubuntu 24.04, Fedora 40, Debian 13 or later).
-Direct3D titles need a GPU with Vulkan 1.3, and titles that compile shaders
-while running (RetroArch does) also need vkd3d's Windows build (Fedora:
+Direct3D titles need a GPU with Vulkan 1.3. The download includes vkd3d's
+HLSL compiler (in `dlls/`) for titles that compile shaders while running,
+as RetroArch does; builds from source need it installed (Fedora:
 `sudo dnf install mingw64-vkd3d`).
 
 ```sh
@@ -145,7 +147,8 @@ There's also a command line: `hematite inspect <title>` and
 
 **Can it run my games?**
 Not yet. Graphics (Direct3D 11 and GL ES), audio and controllers work, and
-RetroArch's menu runs, but loading emulator cores and games is still ahead.
+RetroArch runs its menu and loads its emulator cores, but games through
+them are still being tested.
 Homebrew comes first; retail games are a later research track.
 
 **Do I need an Xbox?**

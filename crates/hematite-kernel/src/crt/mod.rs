@@ -8,6 +8,7 @@
 #![allow(non_snake_case, non_upper_case_globals, clippy::missing_safety_doc)]
 
 pub mod format;
+mod posix;
 mod scanf;
 pub mod stdio;
 mod time;
@@ -73,7 +74,7 @@ pub(crate) mod libc {
 // ------------------------------------------------------------------ export table
 
 pub fn resolve(name: &str) -> Option<ExportAddr> {
-    if let Some(a) = crate::cxx::resolve(name) {
+    if let Some(a) = crate::cxx::resolve(name).or_else(|| posix::resolve(name)) {
         return Some(a);
     }
     macro_rules! table {
@@ -124,6 +125,7 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
         _initialize_onexit_table,
         _execute_onexit_table,
         _seh_filter_exe,
+        _seh_filter_dll,
         __p__commode,
         __p__fmode,
         _set_fmode,
@@ -371,6 +373,11 @@ thread_local! {
 
 pub fn set_errno(e: i32) {
     ERRNO.with(|c| c.set(e));
+}
+
+/// The guest's current errno.
+fn _errno_value() -> i32 {
+    ERRNO.with(|c| c.get())
 }
 
 static ARGS: OnceLock<Vec<String>> = OnceLock::new();
@@ -688,6 +695,9 @@ extern "win64" fn _unlock(n: i32) {
     crate::handles::crit_leave(CRT_LOCKS.as_ptr() as usize + (n as usize & 63));
 }
 
+extern "win64" fn _seh_filter_dll(code: u32, ptrs: usize) -> i32 {
+    _seh_filter_exe(code, ptrs)
+}
 extern "win64" fn _seh_filter_exe(_code: u32, _ptrs: usize) -> i32 {
     0 // EXCEPTION_CONTINUE_SEARCH
 }
@@ -701,7 +711,7 @@ extern "win64" fn _errno() -> *mut i32 {
 }
 
 /// Copy the host errno into the guest's after a libc call.
-fn sync_errno() {
+pub(super) fn sync_errno() {
     set_errno(unsafe { *libc::__errno_location() });
 }
 
@@ -888,13 +898,12 @@ extern "win64" fn rewind(fp: usize) {
 extern "win64" fn setvbuf(_fp: usize, _buf: *mut c_char, _mode: i32, _size: usize) -> i32 {
     0
 }
+/// The stream's descriptor (CRT descriptors are host descriptors).
 extern "win64" fn _fileno(fp: usize) -> i32 {
-    let base = stdio::iob_base();
-    if fp >= base && fp < base + 3 * stdio::FILE_SIZE {
-        ((fp - base) / stdio::FILE_SIZE) as i32
-    } else {
-        3
-    }
+    stdio::fd_of(fp).unwrap_or_else(|| {
+        set_errno(9); // EBADF
+        -1
+    })
 }
 extern "win64" fn fileno(fp: usize) -> i32 {
     _fileno(fp)
@@ -1179,8 +1188,10 @@ extern "win64" fn strerror(e: i32) -> *const c_char {
 }
 
 /// The guest gets a Windows-like, nearly empty environment.
-extern "win64" fn getenv(_name: *const c_char) -> *const c_char {
-    std::ptr::null()
+/// Only variables the title set itself with `_putenv`; the host's
+/// environment isn't the title's.
+unsafe extern "win64" fn getenv(name: *const c_char) -> *const c_char {
+    posix::getenv(&stdio::cstr(name)).unwrap_or(std::ptr::null())
 }
 
 unsafe extern "win64" fn qsort(base: *mut u8, n: usize, size: usize, cmp: usize) {
@@ -1791,7 +1802,7 @@ unsafe extern "win64" fn _fsopen(path: *const c_char, mode: *const c_char, _shar
 
 /// `_fstat64(fd, struct _stat64*)`: dev, ino (16-bit), mode, nlink, uid,
 /// gid at 0..14, rdev at 16, then 64-bit size and three 64-bit times.
-unsafe fn fstat_into(fd: i32, out: *mut u8, wide_times: bool) -> i32 {
+pub(super) unsafe fn fstat_into(fd: i32, out: *mut u8, wide_times: bool) -> i32 {
     use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
     let f = std::mem::ManuallyDrop::new(<std::fs::File as std::os::fd::FromRawFd>::from_raw_fd(fd));
     let m = match f.metadata() {

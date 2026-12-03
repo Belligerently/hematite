@@ -22,9 +22,13 @@ fn library() -> Option<usize> {
     *BASE.get_or_init(|| {
         let base = hematite_loader::load_library(LIBRARY);
         match base {
-            Some(_) => eprintln!("hematite: compiling HLSL with vkd3d ({LIBRARY})"),
+            Some(b) => eprintln!(
+                "hematite: compiling HLSL with vkd3d ({})",
+                hematite_loader::dll_path(b).map_or(LIBRARY.into(), |p| p.display().to_string())
+            ),
             None => crate::com::note_once(format!(
-                "D3DCompiler: HLSL needs vkd3d's {LIBRARY} (Fedora: mingw64-vkd3d), which isn't installed"
+                "D3DCompiler: HLSL needs vkd3d's {LIBRARY}: release downloads ship it in their dlls folder; \
+                 from source, install it (Fedora: mingw64-vkd3d) or point HEMATITE_DLL_PATH at it"
             )),
         }
         base

@@ -18,7 +18,7 @@ use hematite_pe::{ImportName, PeFile, RelocKind};
 
 pub use dll::{
     configure_dlls, default_search_dirs, disable_thread_calls, dll_export, dll_handle, dll_path, load_library,
-    DllConfig,
+    load_library_path, DllConfig,
 };
 pub use modules::{module_containing, Module};
 pub use thread::{exit_guest_thread, image_base, run, spawn_guest_thread};

@@ -541,8 +541,9 @@ a usable GPU. Titles handle that and carry on.
   composition (off screen). `Present` blits the back buffer into a Vulkan
   swapchain on the window (Wayland or Xlib surface).
 - *HLSL (`compiler.rs`):* `D3DCompile` forwards to vkd3d's
-  `libvkd3d-utils-1.dll` when mingw-w64's vkd3d is installed; guest DLLs
-  are also searched for in mingw-w64's runtime folder.
+  `libvkd3d-utils-1.dll`. Release archives ship it (with the MinGW runtime
+  it needs) in a `dlls` folder next to Hematite's binaries; guest DLLs are
+  searched for there, then in mingw-w64's runtime folder when installed.
 
 `HEMATITE_SCREENSHOT=frame.ppm` saves the frame a GL title presents three
 seconds (or `HEMATITE_SCREENSHOT_MS`) after its first one, read back from

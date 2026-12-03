@@ -769,7 +769,7 @@ const FILE_MAP_EXECUTE: u32 = 0x20;
 /// Mapped views: address -> length, for UnmapViewOfFile.
 static VIEWS: Mutex<Option<std::collections::HashMap<usize, usize>>> = Mutex::new(None);
 
-fn create_mapping(file: Handle, protect: u32, size: u64) -> Handle {
+pub(crate) fn create_mapping(file: Handle, protect: u32, size: u64) -> Handle {
     use std::os::fd::AsRawFd;
     let writable = matches!(protect & 0xff, PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE);
     let (fd, size) = if file == INVALID_HANDLE_VALUE || file == 0 {

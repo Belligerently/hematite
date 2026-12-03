@@ -288,6 +288,34 @@ pub fn from_file(f: File) -> usize {
     block
 }
 
+/// The host descriptor behind a guest `FILE*` (its CRT descriptor too:
+/// CRT descriptors are host descriptors).
+pub fn fd_of(fp: usize) -> Option<i32> {
+    use std::os::fd::AsRawFd;
+    let s = stream(fp)?;
+    let g = s.lock().unwrap_or_else(|e| e.into_inner());
+    Some(match &g.backing {
+        Backing::Std(fd) => *fd,
+        Backing::File(f) => f.as_raw_fd(),
+    })
+}
+
+/// `freopen`: point an existing `FILE*` at another file. The standard
+/// streams can be redirected too.
+pub fn reopen(fp: usize, path: &str, mode: &str) -> bool {
+    let new = open(path, mode);
+    if new == 0 {
+        return false;
+    }
+    let mut g = registry();
+    let Some(map) = g.as_mut() else { return false };
+    let Some(stream) = map.remove(&new) else { return false };
+    if let Some(old) = map.insert(fp, stream) {
+        old.lock().unwrap_or_else(|e| e.into_inner()).flush();
+    }
+    true
+}
+
 pub fn close(fp: usize) -> bool {
     if fp >= iob_base() && fp < iob_base() + FILE_SIZE * 3 {
         return true; // never close the standard streams

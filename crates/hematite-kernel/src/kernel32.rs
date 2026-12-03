@@ -78,6 +78,7 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
     .or_else(|| crate::seh::resolve(name))
     .or_else(|| crate::system::resolve(name))
     .or_else(|| crate::winrt::resolve(name))
+    .or_else(|| crate::compat::resolve(name))
 }
 
 // ---------------------------------------------------------------- console / files
@@ -216,7 +217,7 @@ extern "win64" fn GetTickCount64() -> u64 {
 
 // ---------------------------------------------------------------- heap
 
-const PROCESS_HEAP: Handle = 0x2000;
+pub(crate) const PROCESS_HEAP: Handle = 0x2000;
 const HEAP_ZERO_MEMORY: u32 = 0x8;
 
 extern "win64" fn GetProcessHeap() -> Handle {

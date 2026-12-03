@@ -15,6 +15,7 @@ mod asyncop;
 mod audio;
 mod collections;
 mod com;
+mod compat;
 pub mod crt;
 mod cx;
 mod cxx;
@@ -195,9 +196,10 @@ pub fn resolve(dll: &str, name: &str) -> Option<ExportAddr> {
         "d3d11" => d3d11::resolve(name),
         f if f.starts_with("d3dcompiler") => d3d11::compiler::resolve(name),
         "xaudio" => audio::resolve(name),
-        "ws2_32" | "wsock32" => net::resolve(name),
+        "ws2_32" | "wsock32" => net::resolve(name).or_else(|| compat::resolve_net(name)),
         "iphlpapi" => iphlp::resolve(name),
-        "advapi32" => security::resolve(name),
+        "winmm" => compat::resolve_winmm(name),
+        "advapi32" => security::resolve(name).or_else(|| compat::resolve_advapi(name)),
         // COM's memory and marshaling functions (also in api-ms-win-core-com).
         "ole32" | "combase" => kernel32::resolve(name).filter(|_| name.starts_with("Co")),
         "gles" => gles::gl_lookup(name),

@@ -178,7 +178,7 @@ thread_local! {
     static LAST_ERROR: Cell<i32> = const { Cell::new(0) };
 }
 
-fn set_wsa_error(e: i32) {
+pub(crate) fn set_wsa_error(e: i32) {
     LAST_ERROR.with(|c| c.set(e));
     crate::kernel32::set_error(e as u32);
 }

@@ -125,7 +125,14 @@ fn load_module(name: String) -> usize {
     if let Some(h) = module_handle(&name) {
         return h;
     }
-    if let Some(h) = hematite_loader::load_library(&name) {
+    // A path names one file (Windows doesn't search for it); a bare name is
+    // searched for in the title's folders.
+    let loaded = if name.contains(['\\', '/']) {
+        hematite_loader::load_library_path(&crate::crt::stdio::host_path(&name))
+    } else {
+        hematite_loader::load_library(&name)
+    };
+    if let Some(h) = loaded {
         return h;
     }
     set_error(ERROR_MOD_NOT_FOUND);

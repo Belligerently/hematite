@@ -110,6 +110,12 @@ fn locate(name: &str) -> Option<PathBuf> {
 
 fn load_dll(name: &str) -> Result<usize, String> {
     let path = locate(name).ok_or_else(|| format!("{name} not found"))?;
+    load_dll_from(name, &path)
+}
+
+/// Map, link and register the DLL at `path`, known by file name `name`.
+fn load_dll_from(name: &str, path: &Path) -> Result<usize, String> {
+    let path = path.to_path_buf();
     let data = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let pe = PeFile::parse(&data).map_err(|e| format!("{}: {e}", path.display()))?;
 
@@ -280,6 +286,30 @@ pub fn load_library(name: &str) -> Option<usize> {
     Some(base)
 }
 
+/// `LoadLibrary` with a path (already a host path): Windows loads that
+/// file rather than searching. A relative path is tried against the current
+/// directory, then each search folder (so `cores\\x.dll` finds the
+/// package's `cores` folder).
+pub fn load_library_path(path: &str) -> Option<usize> {
+    let config = CONFIG.get()?;
+    let name = normalize(path);
+    if let Some(b) = find_loaded(&name) {
+        run_pending_inits(false);
+        return Some(b);
+    }
+    let p = Path::new(path);
+    let mut candidates = vec![p.to_path_buf()];
+    if p.is_relative() {
+        candidates.extend(config.search_dirs.iter().map(|d| d.join(p)));
+    }
+    let found = candidates.into_iter().find(|c| c.is_file()).or_else(|| locate(&name))?;
+    let base = load_dll_from(&name, &found)
+        .map_err(|e| eprintln!("hematite: LoadLibrary: {e}"))
+        .ok()?;
+    run_pending_inits(false);
+    Some(base)
+}
+
 /// `GetModuleHandle` for an already-loaded guest DLL.
 pub fn dll_handle(name: &str) -> Option<usize> {
     find_loaded(&normalize(name))
@@ -311,13 +341,22 @@ pub fn disable_thread_calls(base: usize) -> bool {
 }
 
 /// Search folders for guest DLLs: the main executable's folder, then
-/// `HEMATITE_DLL_PATH` (colon-separated), then mingw-w64's runtime folder
-/// when installed (open-source Windows builds of libraries such as vkd3d,
-/// which Hematite can use for parts of Windows it doesn't implement itself).
+/// `HEMATITE_DLL_PATH` (colon-separated), then the `dlls` folder next to
+/// Hematite's own binaries (release archives ship vkd3d there), then
+/// mingw-w64's runtime folder when installed (open-source Windows builds of
+/// libraries such as vkd3d, which Hematite can use for parts of Windows it
+/// doesn't implement itself).
 pub fn default_search_dirs(exe: &Path) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = exe.parent().map(|p| vec![p.to_path_buf()]).unwrap_or_default();
     if let Some(extra) = std::env::var_os("HEMATITE_DLL_PATH") {
         dirs.extend(std::env::split_paths(&extra));
+    }
+    let bundled = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.canonicalize().ok())
+        .and_then(|e| e.parent().map(|d| d.join("dlls")));
+    if let Some(d) = bundled.filter(|d| d.is_dir()) {
+        dirs.push(d);
     }
     let mingw = Path::new("/usr/x86_64-w64-mingw32/sys-root/mingw/bin");
     if mingw.is_dir() {

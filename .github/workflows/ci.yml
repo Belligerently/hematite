@@ -83,6 +83,7 @@ jobs:
           strip "dist/$name/hematite" "dist/$name/hematite-gui"
           cp LICENSE README.md CONTRIBUTING.md DEVELOPER.md "dist/$name/"
           cp crates/hematite-gui/assets/fonts/Inter-OFL.txt "dist/$name/"
+          build-support/bundle-vkd3d.sh "dist/$name/dlls"
           version=$("dist/$name/hematite" --version | awk '{print $2}')
           echo "VERSION=$version" >> "$GITHUB_ENV"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
