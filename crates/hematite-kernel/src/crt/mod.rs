@@ -9,6 +9,7 @@
 
 pub mod format;
 mod posix;
+pub(crate) use posix::getenv_value;
 mod scanf;
 pub mod stdio;
 mod time;
@@ -338,6 +339,9 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
     // Data exports: the IAT gets the variable's address.
     match name {
         "__initenv" => Some(std::ptr::addr_of!(INITENV) as usize),
+        "__argv" => Some(__p___argv() as usize),
+        "__argc" => Some(__p___argc() as usize),
+        "_scprintf" => Some(_scprintf_thunk as *const () as usize),
         "_commode" => Some(std::ptr::addr_of!(COMMODE) as usize),
         "_fmode" => Some(std::ptr::addr_of!(FMODE) as usize),
         "_iob" => Some(stdio::iob_base()),
@@ -1058,6 +1062,31 @@ unsafe extern "win64" fn _snprintf_impl(a: *const u64) -> i32 {
     stdio::vsnprintf(buf, n, fmt, &mut args, false)
 }
 
+/// `_scprintf(fmt, ...)`: the length the output would have.
+unsafe extern "win64" fn _scprintf_impl(a: *const u64) -> i32 {
+    let mut args = Args::new(a);
+    let fmt = args.next_slot() as *const c_char;
+    format::format(fmt, &mut args).len() as i32
+}
+/// USER32's `wsprintfA(buf, fmt, ...)`: at most 1024 characters.
+unsafe extern "win64" fn wsprintf_impl(a: *const u64) -> i32 {
+    let mut args = Args::new(a);
+    let buf = args.next_slot() as *mut u8;
+    let fmt = args.next_slot() as *const c_char;
+    let out = format::format(fmt, &mut args);
+    let n = out.len().min(1024);
+    std::ptr::copy_nonoverlapping(out.as_ptr(), buf, n);
+    *buf.add(n) = 0;
+    n as i32
+}
+/// For USER32's export table.
+pub(crate) fn wsprintf_a() -> usize {
+    hematite_crt_wsprintf as *const () as usize
+}
+
+variadic!(hematite_crt__scprintf => _scprintf_impl);
+variadic!(hematite_crt_wsprintf => wsprintf_impl);
+use hematite_crt__scprintf as _scprintf_thunk;
 variadic!(hematite_crt_printf => printf_impl);
 variadic!(hematite_crt_fprintf => fprintf_impl);
 variadic!(hematite_crt_sprintf => sprintf_impl);

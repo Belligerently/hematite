@@ -201,6 +201,9 @@ pub fn resolve(dll: &str, name: &str) -> Option<ExportAddr> {
         "ws2_32" | "wsock32" => net::resolve(name).or_else(|| compat::resolve_net(name)),
         "iphlpapi" => iphlp::resolve(name),
         "winmm" => compat::resolve_winmm(name),
+        "user32" => compat::resolve_user32(name),
+        "shell32" => compat::resolve_shell32(name),
+        "shlwapi" => compat::resolve_shlwapi(name),
         "advapi32" => security::resolve(name).or_else(|| compat::resolve_advapi(name)),
         // COM's memory and marshaling functions (also in api-ms-win-core-com).
         "ole32" | "combase" => kernel32::resolve(name).filter(|_| name.starts_with("Co")),

@@ -94,6 +94,40 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
         RtlDeleteFunctionTable,
         FlushInstructionCache,
         SetThreadAffinityMask,
+        AllocConsole,
+        GetCurrentDirectoryA,
+        GetCurrentDirectoryW,
+        SetCurrentDirectoryA,
+        SetCurrentDirectoryW,
+        SignalObjectAndWait,
+        VirtualAllocEx,
+        VirtualFreeEx,
+        SetPriorityClass,
+        lstrlenA,
+        lstrlenW,
+        lstrcpyA,
+        lstrcpynA,
+        GlobalHandle,
+        PeekConsoleInputW,
+        ConnectNamedPipe,
+        CreateNamedPipeA,
+        CreateNamedPipeW,
+        DisconnectNamedPipe,
+        FindFirstVolumeW,
+        FindNextVolumeW,
+        FindVolumeClose,
+        GetLogicalDriveStringsA,
+        SystemTimeToTzSpecificLocalTime,
+        HeapCompact,
+        GetConsoleScreenBufferInfo,
+        SetConsoleTitleA,
+        SetConsoleCursorPosition,
+        FillConsoleOutputCharacterA,
+        FillConsoleOutputAttribute,
+        ExpandEnvironmentStringsA,
+        ExpandEnvironmentStringsW,
+        VerifyVersionInfoW,
+        RaiseFailFastException,
         GetDiskFreeSpaceA,
         GetDiskFreeSpaceW,
         GetVolumeInformationA,
@@ -183,7 +217,25 @@ unsafe extern "win64" fn midiOutGetErrorTextA(_err: u32, buf: *mut u8, n: u32) -
 
 /// WS2_32/WSOCK32: the old blocking name lookups.
 pub fn resolve_net(name: &str) -> Option<ExportAddr> {
-    table!(name; gethostbyname)
+    table!(name; gethostbyname, gethostbyaddr, getprotobyname, inet_pton)
+}
+
+/// USER32 functions that work without a desktop.
+pub fn resolve_user32(name: &str) -> Option<ExportAddr> {
+    if name == "wsprintfA" {
+        return Some(crate::crt::wsprintf_a());
+    }
+    table!(name; GetKeyboardLayout, GetKeyboardLayoutNameA)
+}
+
+/// SHELL32: known folders and command lines.
+pub fn resolve_shell32(name: &str) -> Option<ExportAddr> {
+    table!(name; SHGetFolderPathA, SHGetSpecialFolderPathA, ShellExecuteA, CommandLineToArgvW)
+}
+
+/// SHLWAPI path helpers.
+pub fn resolve_shlwapi(name: &str) -> Option<ExportAddr> {
+    table!(name; PathIsRelativeA, PathIsRelativeW)
 }
 
 // ------------------------------------------------------------------ character sets and handles
@@ -1015,6 +1067,537 @@ unsafe extern "win64" fn gethostbyname(name: *const c_char) -> *const HostEnt {
     p
 }
 
+// ------------------------------------------------------------------ more kernel32 for cores
+
+extern "win64" fn AllocConsole() -> BOOL {
+    TRUE // output already goes to the host's terminal
+}
+
+/// The current directory as a Windows path (`C:\...`, or `E:\...` on the USB drive).
+fn current_dir_guest() -> String {
+    std::env::current_dir()
+        .map(|d| crate::storage::guest_path(&d))
+        .unwrap_or_else(|_| "C:\\".into())
+}
+/// Copy-out rule of GetCurrentDirectory: the length without the NUL, or the
+/// size needed with it when the buffer is too small.
+unsafe extern "win64" fn GetCurrentDirectoryA(cap: u32, buf: *mut u8) -> u32 {
+    let s = current_dir_guest();
+    if buf.is_null() || (cap as usize) <= s.len() {
+        return s.len() as u32 + 1;
+    }
+    std::ptr::copy_nonoverlapping(s.as_ptr(), buf, s.len());
+    *buf.add(s.len()) = 0;
+    s.len() as u32
+}
+unsafe extern "win64" fn GetCurrentDirectoryW(cap: u32, buf: *mut u16) -> u32 {
+    let w: Vec<u16> = current_dir_guest().encode_utf16().collect();
+    if buf.is_null() || (cap as usize) <= w.len() {
+        return w.len() as u32 + 1;
+    }
+    std::ptr::copy_nonoverlapping(w.as_ptr(), buf, w.len());
+    *buf.add(w.len()) = 0;
+    w.len() as u32
+}
+fn set_current_dir(path: &str) -> BOOL {
+    match std::env::set_current_dir(host_path(path)) {
+        Ok(()) => TRUE,
+        Err(_) => {
+            set_error(3); // ERROR_PATH_NOT_FOUND
+            FALSE
+        }
+    }
+}
+unsafe extern "win64" fn SetCurrentDirectoryA(path: *const c_char) -> BOOL {
+    set_current_dir(&crate::crt::stdio::cstr(path))
+}
+unsafe extern "win64" fn SetCurrentDirectoryW(path: *const u16) -> BOOL {
+    set_current_dir(&wstr(path))
+}
+
+/// Signal one object (event, mutex or semaphore), then wait on another.
+unsafe extern "win64" fn SignalObjectAndWait(signal: Handle, wait: Handle, ms: u32, alertable: BOOL) -> u32 {
+    let kernel = |n: &str| crate::kernel32::resolve(n).unwrap_or(0);
+    let tid = handles::current_tid();
+    let ok = handles::with(signal, |o| match o {
+        Object::Event { signaled, .. } => {
+            *signaled = true;
+            true
+        }
+        Object::Mutex { owner, count, .. } if *owner == tid && *count > 0 => {
+            *count -= 1;
+            if *count == 0 {
+                *owner = 0;
+            }
+            true
+        }
+        Object::Semaphore { count, max } if *count < *max => {
+            *count += 1;
+            true
+        }
+        _ => false,
+    });
+    if ok != Some(true) {
+        set_error(ERROR_INVALID_HANDLE);
+        return u32::MAX; // WAIT_FAILED
+    }
+    let f: unsafe extern "win64" fn(Handle, u32, BOOL) -> u32 = std::mem::transmute(kernel("WaitForSingleObjectEx"));
+    f(wait, ms, alertable)
+}
+/// Only the current process has memory to manage.
+unsafe extern "win64" fn VirtualAllocEx(process: Handle, addr: usize, size: usize, kind: u32, protect: u32) -> usize {
+    if process != handles::CURRENT_PROCESS {
+        set_error(5); // ERROR_ACCESS_DENIED
+        return 0;
+    }
+    let f: unsafe extern "win64" fn(usize, usize, u32, u32) -> usize =
+        std::mem::transmute(crate::kernel32::resolve("VirtualAlloc").unwrap_or(0));
+    f(addr, size, kind, protect)
+}
+unsafe extern "win64" fn VirtualFreeEx(process: Handle, addr: usize, size: usize, kind: u32) -> BOOL {
+    if process != handles::CURRENT_PROCESS {
+        set_error(5);
+        return FALSE;
+    }
+    let f: unsafe extern "win64" fn(usize, usize, u32) -> BOOL =
+        std::mem::transmute(crate::kernel32::resolve("VirtualFree").unwrap_or(0));
+    f(addr, size, kind)
+}
+extern "win64" fn SetPriorityClass(_process: Handle, _class: u32) -> BOOL {
+    TRUE
+}
+unsafe extern "win64" fn lstrlenA(s: *const c_char) -> i32 {
+    if s.is_null() {
+        0
+    } else {
+        std::ffi::CStr::from_ptr(s).to_bytes().len() as i32
+    }
+}
+unsafe extern "win64" fn lstrlenW(s: *const u16) -> i32 {
+    if s.is_null() {
+        return 0;
+    }
+    let mut n = 0;
+    while *s.add(n) != 0 {
+        n += 1;
+    }
+    n as i32
+}
+unsafe extern "win64" fn lstrcpyA(dst: *mut u8, src: *const c_char) -> *mut u8 {
+    if dst.is_null() || src.is_null() {
+        return std::ptr::null_mut();
+    }
+    let b = std::ffi::CStr::from_ptr(src).to_bytes_with_nul();
+    std::ptr::copy(b.as_ptr(), dst, b.len());
+    dst
+}
+/// Copies at most `n - 1` characters and always terminates.
+unsafe extern "win64" fn lstrcpynA(dst: *mut u8, src: *const c_char, n: i32) -> *mut u8 {
+    if dst.is_null() || src.is_null() || n <= 0 {
+        return dst;
+    }
+    let b = std::ffi::CStr::from_ptr(src).to_bytes();
+    let k = b.len().min(n as usize - 1);
+    std::ptr::copy(b.as_ptr(), dst, k);
+    *dst.add(k) = 0;
+    dst
+}
+/// Global memory is fixed: a pointer is its own handle.
+extern "win64" fn GlobalHandle(p: usize) -> usize {
+    p
+}
+extern "win64" fn PeekConsoleInputW(h: Handle, buf: usize, n: u32, read: *mut u32) -> BOOL {
+    PeekConsoleInputA(h, buf, n, read)
+}
+/// Named pipes aren't supported.
+extern "win64" fn ConnectNamedPipe(_h: Handle, _ov: usize) -> BOOL {
+    set_error(ERROR_NOT_SUPPORTED);
+    FALSE
+}
+extern "win64" fn CreateNamedPipeA(
+    _n: usize,
+    _m: u32,
+    _p: u32,
+    _i: u32,
+    _o: u32,
+    _in: u32,
+    _t: u32,
+    _sa: usize,
+) -> Handle {
+    set_error(ERROR_NOT_SUPPORTED);
+    handles::INVALID_HANDLE_VALUE
+}
+extern "win64" fn CreateNamedPipeW(
+    _n: usize,
+    _m: u32,
+    _p: u32,
+    _i: u32,
+    _o: u32,
+    _in: u32,
+    _t: u32,
+    _sa: usize,
+) -> Handle {
+    set_error(ERROR_NOT_SUPPORTED);
+    handles::INVALID_HANDLE_VALUE
+}
+extern "win64" fn DisconnectNamedPipe(_h: Handle) -> BOOL {
+    set_error(ERROR_NOT_SUPPORTED);
+    FALSE
+}
+/// Volume GUID paths aren't listed (drives are C: and E:).
+extern "win64" fn FindFirstVolumeW(_buf: usize, _n: u32) -> Handle {
+    set_error(18); // ERROR_NO_MORE_FILES
+    handles::INVALID_HANDLE_VALUE
+}
+extern "win64" fn FindNextVolumeW(_h: Handle, _buf: usize, _n: u32) -> BOOL {
+    set_error(18);
+    FALSE
+}
+extern "win64" fn FindVolumeClose(_h: Handle) -> BOOL {
+    TRUE
+}
+unsafe extern "win64" fn GetLogicalDriveStringsA(cap: u32, buf: *mut u8) -> u32 {
+    let s = b"C:\\\0E:\\\0\0";
+    if buf.is_null() || (cap as usize) < s.len() {
+        return s.len() as u32;
+    }
+    std::ptr::copy_nonoverlapping(s.as_ptr(), buf, s.len());
+    s.len() as u32 - 1
+}
+/// UTC SYSTEMTIME to local time, with the host's zone rules (a null zone)
+/// or the given zone's fixed bias.
+unsafe extern "win64" fn SystemTimeToTzSpecificLocalTime(
+    tz: *const u8,
+    utc: *const [u16; 8],
+    out: *mut [u16; 8],
+) -> BOOL {
+    extern "C" {
+        fn timegm(tm: *mut HostTm) -> i64;
+        fn gmtime_r(t: *const i64, out: *mut HostTm) -> *mut HostTm;
+    }
+    if utc.is_null() || out.is_null() {
+        set_error(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    let u = *utc;
+    let mut tm = HostTm {
+        f: [
+            u[6] as i32,
+            u[5] as i32,
+            u[4] as i32,
+            u[3] as i32,
+            u[1] as i32 - 1,
+            u[0] as i32 - 1900,
+            0,
+            0,
+            0,
+        ],
+        gmtoff: 0,
+        zone: std::ptr::null(),
+    };
+    let t = timegm(&mut tm);
+    let mut local = HostTm {
+        f: [0; 9],
+        gmtoff: 0,
+        zone: std::ptr::null(),
+    };
+    let ok = if tz.is_null() {
+        !localtime_r(&t, &mut local).is_null()
+    } else {
+        let bias = tz.cast::<i32>().read_unaligned() as i64; // minutes, UTC = local + bias
+        let shifted = t - bias * 60;
+        !gmtime_r(&shifted, &mut local).is_null()
+    };
+    if !ok {
+        set_error(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    let f = local.f;
+    *out = [
+        (f[5] + 1900) as u16,
+        (f[4] + 1) as u16,
+        f[6] as u16,
+        f[3] as u16,
+        f[2] as u16,
+        f[1] as u16,
+        f[0] as u16,
+        u[7],
+    ];
+    TRUE
+}
+extern "win64" fn HeapCompact(_heap: Handle, _flags: u32) -> usize {
+    0x10_0000 // the largest free block: an answer, not a promise
+}
+extern "win64" fn GetConsoleScreenBufferInfo(_h: Handle, _info: usize) -> BOOL {
+    set_error(ERROR_INVALID_HANDLE); // not a console window
+    FALSE
+}
+extern "win64" fn SetConsoleTitleA(_t: usize) -> BOOL {
+    TRUE
+}
+extern "win64" fn SetConsoleCursorPosition(_h: Handle, _pos: u32) -> BOOL {
+    set_error(ERROR_INVALID_HANDLE);
+    FALSE
+}
+extern "win64" fn FillConsoleOutputCharacterA(_h: Handle, _c: u8, _n: u32, _at: u32, written: *mut u32) -> BOOL {
+    if !written.is_null() {
+        unsafe { *written = 0 };
+    }
+    set_error(ERROR_INVALID_HANDLE);
+    FALSE
+}
+extern "win64" fn FillConsoleOutputAttribute(_h: Handle, _a: u16, _n: u32, _at: u32, written: *mut u32) -> BOOL {
+    if !written.is_null() {
+        unsafe { *written = 0 };
+    }
+    set_error(ERROR_INVALID_HANDLE);
+    FALSE
+}
+/// %VARIABLES% expand to what `_putenv` set, otherwise stay as written.
+fn expand_env(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find('%') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        match after.find('%') {
+            Some(j) => {
+                let name = &after[..j];
+                match crate::crt::getenv_value(name) {
+                    Some(v) => out.push_str(&v),
+                    None => {
+                        out.push('%');
+                        out.push_str(name);
+                        out.push('%');
+                    }
+                }
+                rest = &after[j + 1..];
+            }
+            None => {
+                out.push('%');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+/// Returns the size needed including the NUL (in characters).
+unsafe extern "win64" fn ExpandEnvironmentStringsA(src: *const c_char, dst: *mut u8, cap: u32) -> u32 {
+    let s = expand_env(&crate::crt::stdio::cstr(src));
+    let need = s.len() as u32 + 1;
+    if !dst.is_null() && cap >= need {
+        std::ptr::copy_nonoverlapping(s.as_ptr(), dst, s.len());
+        *dst.add(s.len()) = 0;
+    }
+    need
+}
+unsafe extern "win64" fn ExpandEnvironmentStringsW(src: *const u16, dst: *mut u16, cap: u32) -> u32 {
+    let w: Vec<u16> = expand_env(&wstr(src)).encode_utf16().collect();
+    let need = w.len() as u32 + 1;
+    if !dst.is_null() && cap >= need {
+        std::ptr::copy_nonoverlapping(w.as_ptr(), dst, w.len());
+        *dst.add(w.len()) = 0;
+    }
+    need
+}
+/// The system is Windows 10 (as GetVersionEx reports), which satisfies the
+/// usual "at least Windows 7/8/10" checks.
+extern "win64" fn VerifyVersionInfoW(_info: usize, _type_mask: u32, _conditions: u64) -> BOOL {
+    TRUE
+}
+extern "win64" fn RaiseFailFastException(_rec: usize, _ctx: usize, _flags: u32) -> ! {
+    crate::crt::stdio::flush_all();
+    eprintln!("hematite: the title called RaiseFailFastException");
+    std::process::exit(0xC000_0409u32 as i32) // STATUS_STACK_BUFFER_OVERRUN, as Windows reports it
+}
+
+// ------------------------------------------------------------------ WS2_32 extras
+
+/// No reverse lookups: every address is unknown.
+extern "win64" fn gethostbyaddr(_addr: usize, _len: i32, _ty: i32) -> usize {
+    crate::net::set_wsa_error(11004); // WSANO_DATA
+    0
+}
+
+/// Windows `protoent`: name, aliases, protocol number (i16).
+#[repr(C)]
+struct ProtoEnt {
+    name: *const c_char,
+    aliases: *const *const c_char,
+    proto: i16,
+}
+unsafe impl Sync for ProtoEnt {}
+struct Aliases([*const c_char; 1]);
+unsafe impl Sync for Aliases {}
+static NO_ALIASES: Aliases = Aliases([std::ptr::null()]);
+static TCP: ProtoEnt = ProtoEnt {
+    name: c"tcp".as_ptr(),
+    aliases: NO_ALIASES.0.as_ptr(),
+    proto: 6,
+};
+static UDP: ProtoEnt = ProtoEnt {
+    name: c"udp".as_ptr(),
+    aliases: NO_ALIASES.0.as_ptr(),
+    proto: 17,
+};
+static ICMP: ProtoEnt = ProtoEnt {
+    name: c"icmp".as_ptr(),
+    aliases: NO_ALIASES.0.as_ptr(),
+    proto: 1,
+};
+unsafe extern "win64" fn getprotobyname(name: *const c_char) -> *const ProtoEnt {
+    match crate::crt::stdio::cstr(name).to_ascii_lowercase().as_str() {
+        "tcp" => &TCP,
+        "udp" => &UDP,
+        "icmp" => &ICMP,
+        _ => {
+            crate::net::set_wsa_error(11004);
+            std::ptr::null()
+        }
+    }
+}
+/// `inet_pton(family, text, out)`: 1 on success, 0 for bad text, -1 for an
+/// unknown family (AF_INET 2, AF_INET6 23).
+unsafe extern "win64" fn inet_pton(family: i32, src: *const c_char, dst: *mut u8) -> i32 {
+    let s = crate::crt::stdio::cstr(src);
+    match family {
+        2 => match s.parse::<std::net::Ipv4Addr>() {
+            Ok(a) => {
+                std::ptr::copy_nonoverlapping(a.octets().as_ptr(), dst, 4);
+                1
+            }
+            Err(_) => 0,
+        },
+        23 => match s.parse::<std::net::Ipv6Addr>() {
+            Ok(a) => {
+                std::ptr::copy_nonoverlapping(a.octets().as_ptr(), dst, 16);
+                1
+            }
+            Err(_) => 0,
+        },
+        _ => {
+            crate::net::set_wsa_error(10047); // WSAEAFNOSUPPORT
+            -1
+        }
+    }
+}
+
+// ------------------------------------------------------------------ USER32, SHELL32, SHLWAPI
+
+/// US English.
+extern "win64" fn GetKeyboardLayout(_thread: u32) -> usize {
+    0x0409_0409
+}
+unsafe extern "win64" fn GetKeyboardLayoutNameA(out: *mut u8) -> BOOL {
+    if out.is_null() {
+        return FALSE;
+    }
+    std::ptr::copy_nonoverlapping(c"00000409".as_ptr().cast::<u8>(), out, 9);
+    TRUE
+}
+
+/// `SHGetFolderPath(hwnd, csidl, token, flags, path)`: per-user folders
+/// (AppData, Documents, ...) are the title's LocalState, as on an Xbox.
+unsafe extern "win64" fn SHGetFolderPathA(_hwnd: usize, csidl: i32, _token: usize, _flags: u32, out: *mut u8) -> i32 {
+    if out.is_null() {
+        return 0x8007_0057u32 as i32; // E_INVALIDARG
+    }
+    let _ = csidl; // every per-user folder is LocalState
+    let path = crate::storage::guest_path(&crate::storage::app_folder("LocalState"));
+    put_narrow(out, 260, &path);
+    0
+}
+unsafe extern "win64" fn SHGetSpecialFolderPathA(_hwnd: usize, out: *mut u8, csidl: i32, _create: BOOL) -> BOOL {
+    BOOL::from(SHGetFolderPathA(0, csidl, 0, 0, out) == 0)
+}
+/// Nothing can be opened on the host's desktop from a title: "file not
+/// found" (values above 32 mean success).
+extern "win64" fn ShellExecuteA(
+    _hwnd: usize,
+    _op: usize,
+    _file: usize,
+    _params: usize,
+    _dir: usize,
+    _show: i32,
+) -> usize {
+    2
+}
+/// Split a command line the way the Windows shell does; the array and its
+/// strings are one LocalAlloc block.
+unsafe extern "win64" fn CommandLineToArgvW(line: *const u16, argc: *mut i32) -> *mut *mut u16 {
+    let text: Vec<u16> = if line.is_null() {
+        Vec::new()
+    } else {
+        wstr(line).encode_utf16().collect()
+    };
+    let mut args: Vec<Vec<u16>> = Vec::new();
+    let (q, bs, sp, tab) = (b'"' as u16, b'\\' as u16, b' ' as u16, b'\t' as u16);
+    let mut i = 0;
+    while i < text.len() {
+        while i < text.len() && (text[i] == sp || text[i] == tab) {
+            i += 1;
+        }
+        if i >= text.len() {
+            break;
+        }
+        let mut arg = Vec::new();
+        let mut quoted = false;
+        while i < text.len() && (quoted || (text[i] != sp && text[i] != tab)) {
+            if text[i] == bs {
+                let mut n = 0;
+                while i < text.len() && text[i] == bs {
+                    n += 1;
+                    i += 1;
+                }
+                if i < text.len() && text[i] == q {
+                    arg.extend(std::iter::repeat_n(bs, n / 2));
+                    if n % 2 == 1 {
+                        arg.push(q);
+                        i += 1;
+                    }
+                } else {
+                    arg.extend(std::iter::repeat_n(bs, n));
+                }
+            } else if text[i] == q {
+                quoted = !quoted;
+                i += 1;
+            } else {
+                arg.push(text[i]);
+                i += 1;
+            }
+        }
+        args.push(arg);
+    }
+    let ptrs = (args.len() + 1) * 8;
+    let chars: usize = args.iter().map(|a| (a.len() + 1) * 2).sum();
+    let block = sys::calloc(1, ptrs + chars) as *mut u8;
+    if block.is_null() {
+        return std::ptr::null_mut();
+    }
+    let table = block as *mut *mut u16;
+    let mut at = block.add(ptrs) as *mut u16;
+    for (k, a) in args.iter().enumerate() {
+        *table.add(k) = at;
+        std::ptr::copy_nonoverlapping(a.as_ptr(), at, a.len());
+        at = at.add(a.len() + 1);
+    }
+    if !argc.is_null() {
+        *argc = args.len() as i32;
+    }
+    table
+}
+fn is_relative(p: &str) -> bool {
+    let b = p.as_bytes();
+    !(b.first() == Some(&b'\\') || (b.len() >= 2 && b[1] == b':'))
+}
+unsafe extern "win64" fn PathIsRelativeA(p: *const c_char) -> BOOL {
+    BOOL::from(p.is_null() || is_relative(&crate::crt::stdio::cstr(p)))
+}
+unsafe extern "win64" fn PathIsRelativeW(p: *const u16) -> BOOL {
+    BOOL::from(p.is_null() || is_relative(&wstr(p)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1025,6 +1608,32 @@ mod tests {
         assert_eq!(full_path("C:/x/./y/"), "C:\\x\\y\\");
         assert!(full_path("rel\\file").starts_with("C:\\"));
         assert!(full_path("rel\\file").ends_with("\\rel\\file"));
+    }
+
+    #[test]
+    fn command_lines() {
+        let line: Vec<u16> = "game.exe \"C:\\My Games\\x.rom\" -v a\\\\\"b\0"
+            .encode_utf16()
+            .collect();
+        let mut argc = 0;
+        let argv = unsafe { CommandLineToArgvW(line.as_ptr(), &mut argc) };
+        let arg = |k: usize| unsafe { wstr(*argv.add(k)) };
+        assert_eq!(argc, 4);
+        assert_eq!(arg(0), "game.exe");
+        assert_eq!(arg(1), "C:\\My Games\\x.rom");
+        assert_eq!(arg(2), "-v");
+        assert_eq!(arg(3), "a\\b");
+    }
+
+    #[test]
+    fn inet_text() {
+        let mut out = [0u8; 16];
+        assert_eq!(unsafe { inet_pton(2, c"10.0.0.7".as_ptr(), out.as_mut_ptr()) }, 1);
+        assert_eq!(&out[..4], &[10, 0, 0, 7]);
+        assert_eq!(unsafe { inet_pton(2, c"nope".as_ptr(), out.as_mut_ptr()) }, 0);
+        assert_eq!(unsafe { inet_pton(23, c"::1".as_ptr(), out.as_mut_ptr()) }, 1);
+        assert_eq!(out[15], 1);
+        assert_eq!(expand_env("%NOT_SET_HERE%\\x"), "%NOT_SET_HERE%\\x");
     }
 
     #[test]
