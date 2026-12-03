@@ -170,7 +170,7 @@ fn run(path: &Path, title_args: &[String]) -> Res<u8> {
     hematite_kernel::set_package(
         &hematite_package::identity(&title),
         &title.name,
-        exe.parent().unwrap_or(std::path::Path::new(".")),
+        &hematite_package::install_root(&exe),
     );
     let data = std::fs::read(&exe).map_err(|e| format!("{}: {e}", exe.display()))?;
     let pe = PeFile::parse(&data)?;

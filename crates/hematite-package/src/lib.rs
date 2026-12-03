@@ -265,6 +265,17 @@ pub fn prepare_for_run(title: &Title) -> Result<PathBuf, String> {
     Ok(title.executable.clone())
 }
 
+/// The folder a title is installed in: the package root (the folder with
+/// `AppxManifest.xml`) when the executable is in a package, even in a
+/// subfolder of it; otherwise the executable's own folder.
+pub fn install_root(exe: &Path) -> PathBuf {
+    let dir = exe.parent().unwrap_or(Path::new("."));
+    dir.ancestors()
+        .find(|d| d.join("AppxManifest.xml").is_file())
+        .unwrap_or(dir)
+        .to_path_buf()
+}
+
 /// Find titles under `root`: package directories (anything with an
 /// AppxManifest.xml), package files (.appx/.msix and bundles) and loose
 /// `.exe` files outside packages.

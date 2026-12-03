@@ -204,6 +204,8 @@ impl Updater {
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(15)))
+        // A connection that goes quiet fails instead of hanging the update.
+        .timeout_per_read(Some(Duration::from_secs(60)))
         .user_agent(format!("hematite-gui/{}", crate::VERSION))
         .build()
         .into()
@@ -388,14 +390,14 @@ fn install_into(dir: &Path, release: &Release, shared: &Arc<Mutex<Status>>, ctx:
                 .body_mut()
                 .read_to_string()
                 .map_err(|e| format!("Could not read the checksum: {e}"))?;
-            Some(
-                text.split_whitespace()
-                    .next()
-                    .ok_or("The checksum file is empty")?
-                    .to_ascii_lowercase(),
-            )
+            text.split_whitespace()
+                .next()
+                .ok_or("The checksum file is empty")?
+                .to_ascii_lowercase()
         }
-        None => None,
+        // Releases and CI builds always publish one; without it the download
+        // can't be trusted (e.g. a CI build caught mid-publish).
+        None => return Err("This release has no checksum yet. Try again in a few minutes.".into()),
     };
 
     let staging = dir.join(".hematite-update");
@@ -442,7 +444,8 @@ fn install_into(dir: &Path, release: &Release, shared: &Arc<Mutex<Status>>, ctx:
         *shared.lock().unwrap() = Status::Installing(release.clone());
         ctx.request_repaint();
         let got = hex(&hasher.finalize());
-        if let Some(want) = expected {
+        {
+            let want = expected;
             if got != want {
                 return Err(format!(
                     "The download is damaged (SHA-256 {got}, expected {want}). Nothing was changed."
@@ -456,6 +459,9 @@ fn install_into(dir: &Path, release: &Release, shared: &Arc<Mutex<Status>>, ctx:
         }
         for name in &files {
             let to = dir.join(name);
+            if let Some(parent) = to.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+            }
             std::fs::rename(staging.join("files").join(name), &to).map_err(|e| format!("{}: {e}", to.display()))?;
         }
         Ok(())
@@ -464,8 +470,9 @@ fn install_into(dir: &Path, release: &Release, shared: &Arc<Mutex<Status>>, ctx:
     result
 }
 
-/// Unpack the files in the archive's top folder into `to`. Anything else
-/// (subfolders, links, odd paths) is skipped. Returns the file names.
+/// Unpack the regular files under the archive's top folder into `to`,
+/// keeping their folders below it (`dlls/...`). Links and paths with `..`
+/// or roots are skipped. Returns the paths, relative to `to`.
 fn unpack(tarball: &Path, to: &Path) -> Result<Vec<String>, String> {
     std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
     let file = std::fs::File::open(tarball).map_err(|e| format!("{}: {e}", tarball.display()))?;
@@ -479,13 +486,17 @@ fn unpack(tarball: &Path, to: &Path) -> Result<Vec<String>, String> {
         }
         let path = entry.path().map_err(bad)?.into_owned();
         let parts: Vec<_> = path.components().collect();
-        let [Component::Normal(_), Component::Normal(name)] = parts[..] else {
+        if parts.len() < 2 || !parts.iter().all(|c| matches!(c, Component::Normal(_))) {
+            continue;
+        }
+        let rel: PathBuf = parts[1..].iter().collect();
+        let Some(name) = rel.to_str().map(str::to_string) else {
             continue;
         };
-        let Some(name) = name.to_str().map(str::to_string) else {
-            continue;
-        };
-        let out = to.join(&name);
+        let out = to.join(&rel);
+        if let Some(parent) = out.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
         let mut f = std::fs::File::create(&out).map_err(|e| format!("{}: {e}", out.display()))?;
         std::io::copy(&mut entry, &mut f).map_err(bad)?;
         let mode = entry.header().mode().unwrap_or(0o644) & 0o777;
@@ -503,9 +514,7 @@ fn hex(bytes: &[u8]) -> String {
 
 /// Start the freshly installed GUI with the same arguments.
 pub fn restart() -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    // After a rename over the file, /proc/self/exe reads "... (deleted)".
-    let exe = PathBuf::from(exe.to_string_lossy().trim_end_matches(" (deleted)"));
+    let exe = crate::self_exe().map_err(|e| e.to_string())?;
     std::process::Command::new(&exe)
         .args(std::env::args_os().skip(1))
         .spawn()
@@ -782,7 +791,7 @@ mod tests {
     }
 
     #[test]
-    fn unpack_keeps_top_level_files_only() {
+    fn unpack_keeps_files_below_the_top_folder() {
         let dir = std::env::temp_dir().join(format!("hematite-unpack-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -806,7 +815,7 @@ mod tests {
         let out = dir.join("out");
         let mut names = unpack(&tarball, &out).unwrap();
         names.sort();
-        assert_eq!(names, ["README.md", "hematite-gui"]);
+        assert_eq!(names, ["README.md", "hematite-gui", "sub/nested"]);
         use std::os::unix::fs::PermissionsExt;
         let mode = std::fs::metadata(out.join("hematite-gui"))
             .unwrap()

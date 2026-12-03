@@ -80,10 +80,21 @@ fn path() -> PathBuf {
 
 impl TitleSettings {
     pub fn load() -> TitleSettings {
-        std::fs::read_to_string(path())
-            .ok()
-            .and_then(|t| toml::from_str(&t).ok())
-            .unwrap_or_default()
+        let p = path();
+        let Ok(text) = std::fs::read_to_string(&p) else {
+            return Default::default();
+        };
+        toml::from_str(&text).unwrap_or_else(|e| {
+            // Keep the unreadable file rather than overwriting it on the next save.
+            let backup = p.with_extension("toml.bad");
+            let _ = std::fs::rename(&p, &backup);
+            eprintln!(
+                "hematite-gui: {} unreadable ({e}); moved to {}",
+                p.display(),
+                backup.display()
+            );
+            Default::default()
+        })
     }
 
     pub fn save(&self) -> Result<(), String> {

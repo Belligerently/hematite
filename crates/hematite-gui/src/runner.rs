@@ -79,6 +79,8 @@ pub enum State {
 
 pub struct Session {
     pub title: String,
+    /// The title's path in the library (what "Run again" runs).
+    pub path: PathBuf,
     pub started: Instant,
     pub ended: Option<Instant>,
     pub state: State,
@@ -94,7 +96,7 @@ impl Session {
         log: &SharedLog,
         repaint: impl Fn() + Send + Sync + 'static,
     ) -> Result<Session, String> {
-        let me = std::env::current_exe().map_err(|e| format!("locating hematite-gui: {e}"))?;
+        let me = crate::self_exe().map_err(|e| format!("locating hematite-gui: {e}"))?;
         let mut child = Command::new(me)
             .arg(GUEST_ARG)
             .arg(title_path)
@@ -131,6 +133,7 @@ impl Session {
 
         Ok(Session {
             title: title.to_string(),
+            path: title_path.to_path_buf(),
             started: Instant::now(),
             ended: None,
             state: State::Running,
@@ -163,6 +166,27 @@ impl Session {
 
     pub fn stop(&mut self) {
         let _ = self.child.kill();
+    }
+
+    /// Kill the child and wait for it, so its state (and play time) is final.
+    pub fn stop_and_wait(&mut self) {
+        if !self.is_running() {
+            return;
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        self.poll_exited();
+    }
+
+    fn poll_exited(&mut self) {
+        if let Ok(Some(status)) = self.child.try_wait() {
+            use std::os::unix::process::ExitStatusExt;
+            self.state = State::Exited {
+                code: status.code(),
+                signal: status.signal(),
+            };
+            self.ended = Some(Instant::now());
+        }
     }
 
     pub fn status_text(&self) -> String {
@@ -220,7 +244,7 @@ pub fn guest_main(title_path: PathBuf) -> std::process::ExitCode {
         hematite_kernel::set_package(
             &hematite_package::identity(&title),
             &title.name,
-            path.parent().unwrap_or(std::path::Path::new(".")),
+            &hematite_package::install_root(&path),
         );
         let data = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let pe = hematite_pe::PeFile::parse(&data).map_err(|e| e.to_string())?;

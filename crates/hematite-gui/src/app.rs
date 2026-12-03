@@ -238,8 +238,14 @@ impl HematiteApp {
             return;
         };
         self.selected = Some(title.path.clone());
+        // A title still running is stopped first, and its run recorded.
         if let Some(s) = &mut self.session {
-            s.stop();
+            if s.is_running() {
+                s.stop_and_wait();
+                let msg = s.status_text();
+                self.log.lock().unwrap().push(Stream::Info, msg);
+                self.record_session();
+            }
         }
         let repaint = ctx.clone();
         let mut env = self.title_settings.get(&title.path).env_vars();
@@ -370,7 +376,7 @@ impl HematiteApp {
                 } else {
                     path.parent().unwrap_or(&path).to_path_buf()
                 };
-                if let Err(e) = std::process::Command::new("xdg-open").arg(&folder).spawn() {
+                if let Err(e) = crate::spawn_detached("xdg-open", &folder) {
                     self.toast(format!("xdg-open: {e}"), true);
                 }
             }
@@ -860,7 +866,7 @@ impl HematiteApp {
                     .show(ui)
                     .clicked()
                 {
-                    if let Err(e) = std::process::Command::new("xdg-open").arg(&folder).spawn() {
+                    if let Err(e) = crate::spawn_detached("xdg-open", &folder) {
                         self.toast(format!("xdg-open: {e}"), true);
                     }
                 }
@@ -1148,7 +1154,12 @@ impl HematiteApp {
                     if Button::new(w::Kind::Danger, "Stop").icon(Icon::Stop).show(ui).clicked() {
                         self.stop();
                     }
-                } else if let Some(path) = self.selected.clone() {
+                } else if let Some(path) = self
+                    .session
+                    .as_ref()
+                    .map(|s| s.path.clone())
+                    .or_else(|| self.selected.clone())
+                {
                     if Button::primary("Run again").icon(Icon::Play).show(ui).clicked() {
                         let ctx = ui.ctx().clone();
                         self.run(&ctx, &path);
@@ -1393,7 +1404,7 @@ impl HematiteApp {
                 ui.horizontal(|ui| {
                     if Button::primary("Open folder").icon(Icon::Folder).show(ui).clicked() {
                         let _ = std::fs::create_dir_all(&usb);
-                        if let Err(e) = std::process::Command::new("xdg-open").arg(&usb).spawn() {
+                        if let Err(e) = crate::spawn_detached("xdg-open", &usb) {
                             self.toast(format!("xdg-open: {e}"), true);
                         }
                     }
@@ -1594,7 +1605,7 @@ impl HematiteApp {
     // ------------------------------------------------------------ updates
 
     fn open_url(&mut self, url: &str) {
-        if let Err(e) = std::process::Command::new("xdg-open").arg(url).spawn() {
+        if let Err(e) = crate::spawn_detached("xdg-open", url) {
             self.toast(format!("xdg-open: {e}"), true);
         }
     }
@@ -2128,6 +2139,9 @@ struct CardInfo {
 /// "#RRGGBB" / "#RGB" / named "transparent" -> color.
 fn parse_css_color(s: &str) -> Option<Color32> {
     let h = s.trim().strip_prefix('#')?;
+    if !h.is_ascii() {
+        return None;
+    }
     let v = |i: usize, n: usize| u8::from_str_radix(&h[i..i + n], 16).ok();
     match h.len() {
         6 => Some(Color32::from_rgb(v(0, 2)?, v(2, 2)?, v(4, 2)?)),
@@ -2638,7 +2652,16 @@ impl eframe::App for HematiteApp {
 
 #[cfg(test)]
 mod tests {
-    use super::display_version;
+    use super::{display_version, parse_css_color};
+
+    #[test]
+    fn css_colors() {
+        assert_eq!(parse_css_color("#ff0000"), Some(eframe::egui::Color32::from_rgb(255, 0, 0)));
+        assert_eq!(parse_css_color("#f00"), Some(eframe::egui::Color32::from_rgb(255, 0, 0)));
+        // Non-ASCII from a package manifest (this panicked).
+        assert_eq!(parse_css_color("#€"), None);
+        assert_eq!(parse_css_color("transparent"), None);
+    }
 
     #[test]
     fn versions_drop_a_zero_revision() {
