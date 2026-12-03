@@ -1118,6 +1118,12 @@ unsafe extern "win64" fn SetCurrentDirectoryW(path: *const u16) -> BOOL {
 /// Signal one object (event, mutex or semaphore), then wait on another.
 unsafe extern "win64" fn SignalObjectAndWait(signal: Handle, wait: Handle, ms: u32, alertable: BOOL) -> u32 {
     let kernel = |n: &str| crate::kernel32::resolve(n).unwrap_or(0);
+    // Check the handle to wait on first, so a bad one fails before the
+    // signal is committed (and a retry wouldn't signal twice).
+    if handles::with(wait, |_| ()).is_none() {
+        set_error(ERROR_INVALID_HANDLE);
+        return u32::MAX; // WAIT_FAILED
+    }
     let tid = handles::current_tid();
     let ok = handles::with(signal, |o| match o {
         Object::Event { signaled, .. } => {
@@ -1304,8 +1310,7 @@ unsafe extern "win64" fn SystemTimeToTzSpecificLocalTime(
     let ok = if tz.is_null() {
         !localtime_r(&t, &mut local).is_null()
     } else {
-        let bias = tz.cast::<i32>().read_unaligned() as i64; // minutes, UTC = local + bias
-        let shifted = t - bias * 60;
+        let shifted = t - tz_bias_at(tz, t, u[0] as i64) * 60;
         !gmtime_r(&shifted, &mut local).is_null()
     };
     if !ok {
@@ -1325,6 +1330,64 @@ unsafe extern "win64" fn SystemTimeToTzSpecificLocalTime(
     ];
     TRUE
 }
+/// Days since 1970-01-01 for a proleptic Gregorian date.
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// When a TIME_ZONE_INFORMATION transition (a SYSTEMTIME at `at`) happens
+/// in `year`, as seconds since 1970 in the zone's clock before the switch.
+/// Year 0 means "the n-th (5 = last) weekday of the month".
+unsafe fn transition(tz: *const u8, at: usize, year: i64) -> Option<i64> {
+    let f = |k: usize| tz.add(at + k * 2).cast::<u16>().read_unaligned() as i64;
+    let (y, month, dow, day) = (f(0), f(1), f(2), f(3));
+    if month == 0 {
+        return None;
+    }
+    let date = if y != 0 {
+        days_from_civil(y, month, day)
+    } else {
+        let first = days_from_civil(year, month, 1);
+        let first_dow = (first + 4).rem_euclid(7); // 1970-01-01 was a Thursday
+        let mut d = first + (dow - first_dow).rem_euclid(7) + 7 * (day.clamp(1, 5) - 1);
+        let next_month = if month == 12 {
+            days_from_civil(year + 1, 1, 1)
+        } else {
+            days_from_civil(year, month + 1, 1)
+        };
+        while d >= next_month {
+            d -= 7; // "fifth" means the last one
+        }
+        d
+    };
+    Some(date * 86_400 + f(4) * 3600 + f(5) * 60 + f(6))
+}
+
+/// The bias (minutes, UTC = local + bias) a TIME_ZONE_INFORMATION gives at
+/// UTC time `t`: Bias plus DaylightBias inside daylight time, else plus
+/// StandardBias. Zones without transitions use the standard bias.
+unsafe fn tz_bias_at(tz: *const u8, t: i64, year: i64) -> i64 {
+    let i32_at = |o: usize| tz.add(o).cast::<i32>().read_unaligned() as i64;
+    let (bias, std_bias, dst_bias) = (i32_at(0), i32_at(84), i32_at(168));
+    let (Some(start), Some(end)) = (transition(tz, 152, year), transition(tz, 68, year)) else {
+        return bias + std_bias;
+    };
+    // Daylight time starts by the standard clock and ends by the daylight one.
+    let start = start + (bias + std_bias) * 60;
+    let end = end + (bias + dst_bias) * 60;
+    let daylight = if start < end {
+        t >= start && t < end
+    } else {
+        t >= start || t < end // southern hemisphere: it spans the new year
+    };
+    bias + if daylight { dst_bias } else { std_bias }
+}
+
 extern "win64" fn HeapCompact(_heap: Handle, _flags: u32) -> usize {
     0x10_0000 // the largest free block: an answer, not a promise
 }
@@ -1353,7 +1416,8 @@ extern "win64" fn FillConsoleOutputAttribute(_h: Handle, _a: u16, _n: u32, _at: 
     set_error(ERROR_INVALID_HANDLE);
     FALSE
 }
-/// %VARIABLES% expand to what `_putenv` set, otherwise stay as written.
+/// %VARIABLES% expand from the process environment (SetEnvironmentVariable,
+/// and `_putenv`, which also sets it); unknown ones stay as written.
 fn expand_env(s: &str) -> String {
     let mut out = String::new();
     let mut rest = s;
@@ -1363,7 +1427,7 @@ fn expand_env(s: &str) -> String {
         match after.find('%') {
             Some(j) => {
                 let name = &after[..j];
-                match crate::crt::getenv_value(name) {
+                match crate::process::env_get(name) {
                     Some(v) => out.push_str(&v),
                     None => {
                         out.push('%');
@@ -1401,10 +1465,73 @@ unsafe extern "win64" fn ExpandEnvironmentStringsW(src: *const u16, dst: *mut u1
     }
     need
 }
-/// The system is Windows 10 (as GetVersionEx reports), which satisfies the
-/// usual "at least Windows 7/8/10" checks.
-extern "win64" fn VerifyVersionInfoW(_info: usize, _type_mask: u32, _conditions: u64) -> BOOL {
-    TRUE
+/// The version GetVersionEx reports: Windows 10 (10.0.19041), NT platform,
+/// no service pack, a workstation.
+const OS_VERSION: [u64; 4] = [10, 0, 19041, 2];
+
+/// Does `have` meet `want` under VER_* condition `c` (1 equal, 2 greater,
+/// 3 greater or equal, 4 less, 5 less or equal)?
+fn ver_cmp(have: std::cmp::Ordering, c: u8) -> bool {
+    use std::cmp::Ordering::*;
+    match c {
+        1 => have == Equal,
+        2 => have == Greater,
+        3 => have != Less,
+        4 => have == Less,
+        5 => have != Greater,
+        _ => false,
+    }
+}
+
+/// `VerifyVersionInfoW(OSVERSIONINFOEXW*, type mask, condition mask)`:
+/// compares against the reported version. Major, minor and service-pack
+/// numbers are compared as one version, with the most significant field's
+/// condition, as Windows does.
+unsafe extern "win64" fn VerifyVersionInfoW(info: *const u8, type_mask: u32, conditions: u64) -> BOOL {
+    if info.is_null() || type_mask == 0 {
+        set_error(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    let u32_at = |o: usize| info.add(o).cast::<u32>().read_unaligned() as u64;
+    let u16_at = |o: usize| info.add(o).cast::<u16>().read_unaligned() as u64;
+    let cond = |bit: u32| ((conditions >> (bit.trailing_zeros() * 3)) & 7) as u8;
+    let mut ok = true;
+    // VER_MAJORVERSION 2, VER_MINORVERSION 1, VER_SERVICEPACKMAJOR 0x20,
+    // VER_SERVICEPACKMINOR 0x10: one combined comparison.
+    let fields: [(u32, u64, u64); 4] = [
+        (2, u32_at(4), OS_VERSION[0]),
+        (1, u32_at(8), OS_VERSION[1]),
+        (0x20, u16_at(276), 0),
+        (0x10, u16_at(278), 0),
+    ];
+    if let Some(&(lead, ..)) = fields.iter().find(|f| type_mask & f.0 != 0) {
+        let mut order = std::cmp::Ordering::Equal;
+        for &(bit, want, have) in &fields {
+            if type_mask & bit != 0 && order == std::cmp::Ordering::Equal {
+                order = have.cmp(&want);
+            }
+        }
+        ok &= ver_cmp(order, cond(lead));
+    }
+    if type_mask & 4 != 0 {
+        ok &= ver_cmp(OS_VERSION[2].cmp(&u32_at(12)), cond(4)); // VER_BUILDNUMBER
+    }
+    if type_mask & 8 != 0 {
+        ok &= ver_cmp(OS_VERSION[3].cmp(&u32_at(16)), cond(8)); // VER_PLATFORMID
+    }
+    if type_mask & 0x80 != 0 {
+        let product = *info.add(282) as u64; // VER_NT_WORKSTATION is 1
+        ok &= ver_cmp(1u64.cmp(&product), cond(0x80));
+    }
+    if type_mask & 0x40 != 0 {
+        // VER_SUITENAME: no suites are installed, so only "or" of nothing
+        // or an empty mask passes.
+        ok &= u16_at(280) == 0;
+    }
+    if !ok {
+        set_error(1150); // ERROR_OLD_WIN_VERSION
+    }
+    BOOL::from(ok)
 }
 extern "win64" fn RaiseFailFastException(_rec: usize, _ctx: usize, _flags: u32) -> ! {
     crate::crt::stdio::flush_all();
@@ -1504,8 +1631,11 @@ unsafe extern "win64" fn SHGetFolderPathA(_hwnd: usize, csidl: i32, _token: usiz
         return 0x8007_0057u32 as i32; // E_INVALIDARG
     }
     let _ = csidl; // every per-user folder is LocalState
-    let path = crate::storage::guest_path(&crate::storage::app_folder("LocalState"));
-    put_narrow(out, 260, &path);
+    let dir = crate::storage::app_folder("LocalState");
+    if !dir.is_dir() {
+        return 0x8007_0003u32 as i32; // HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND)
+    }
+    put_narrow(out, 260, &crate::storage::guest_path(&dir));
     0
 }
 unsafe extern "win64" fn SHGetSpecialFolderPathA(_hwnd: usize, out: *mut u8, csidl: i32, _create: BOOL) -> BOOL {
@@ -1533,7 +1663,26 @@ unsafe extern "win64" fn CommandLineToArgvW(line: *const u16, argc: *mut i32) ->
     };
     let mut args: Vec<Vec<u16>> = Vec::new();
     let (q, bs, sp, tab) = (b'"' as u16, b'\\' as u16, b' ' as u16, b'\t' as u16);
+    // The program name: an empty line means this program's path; otherwise
+    // it runs to the first space (or between quotes, with no escapes), so
+    // a leading space gives an empty first argument.
     let mut i = 0;
+    if text.is_empty() {
+        let exe = crate::crt::args().first().cloned().unwrap_or_default();
+        args.push(exe.encode_utf16().collect());
+    } else if text[0] == q {
+        i = 1;
+        while i < text.len() && text[i] != q {
+            i += 1;
+        }
+        args.push(text[1..i].to_vec());
+        i += 1; // past the closing quote
+    } else {
+        while i < text.len() && text[i] != sp && text[i] != tab {
+            i += 1;
+        }
+        args.push(text[..i].to_vec());
+    }
     while i < text.len() {
         while i < text.len() && (text[i] == sp || text[i] == tab) {
             i += 1;
@@ -1626,6 +1775,22 @@ mod tests {
     }
 
     #[test]
+    fn command_line_program_names() {
+        let parse = |s: &str| {
+            let line: Vec<u16> = s.encode_utf16().chain(std::iter::once(0)).collect();
+            let mut argc = 0;
+            let argv = unsafe { CommandLineToArgvW(line.as_ptr(), &mut argc) };
+            (0..argc as usize)
+                .map(|k| unsafe { wstr(*argv.add(k)) })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(parse(" game.exe -v"), ["", "game.exe", "-v"]);
+        assert_eq!(parse("C:\\a\\b.exe x "), ["C:\\a\\b.exe", "x"]);
+        assert_eq!(parse("\"C:\\My Games\\g.exe\"x y"), ["C:\\My Games\\g.exe", "x", "y"]);
+        assert_eq!(parse("").len(), 1); // this program's path
+    }
+
+    #[test]
     fn inet_text() {
         let mut out = [0u8; 16];
         assert_eq!(unsafe { inet_pton(2, c"10.0.0.7".as_ptr(), out.as_mut_ptr()) }, 1);
@@ -1634,6 +1799,72 @@ mod tests {
         assert_eq!(unsafe { inet_pton(23, c"::1".as_ptr(), out.as_mut_ptr()) }, 1);
         assert_eq!(out[15], 1);
         assert_eq!(expand_env("%NOT_SET_HERE%\\x"), "%NOT_SET_HERE%\\x");
+        // Variables set with SetEnvironmentVariable expand.
+        crate::process::env_set("HEMATITE_TEST_ROMROOT", Some("E:\\roms".into()));
+        assert_eq!(expand_env("%HEMATITE_TEST_ROMROOT%\\g.rom"), "E:\\roms\\g.rom");
+    }
+
+    #[test]
+    fn time_zone_rules() {
+        // US Eastern: UTC-5, daylight UTC-4 from the 2nd Sunday of March 02:00
+        // to the 1st Sunday of November 02:00.
+        let mut tz = [0u8; 172];
+        let put = |tz: &mut [u8; 172], o: usize, v: &[u16]| {
+            for (k, x) in v.iter().enumerate() {
+                tz[o + k * 2..o + k * 2 + 2].copy_from_slice(&x.to_le_bytes());
+            }
+        };
+        tz[0..4].copy_from_slice(&300i32.to_le_bytes());
+        put(&mut tz, 68, &[0, 11, 0, 1, 2, 0, 0, 0]); // StandardDate
+        put(&mut tz, 152, &[0, 3, 0, 2, 2, 0, 0, 0]); // DaylightDate
+        tz[168..172].copy_from_slice(&(-60i32).to_le_bytes());
+        let convert = |st: [u16; 8]| {
+            let mut out = [0u16; 8];
+            assert_eq!(
+                unsafe { SystemTimeToTzSpecificLocalTime(tz.as_ptr(), &st, &mut out) },
+                TRUE
+            );
+            out
+        };
+        // July 1, 2026 12:00 UTC is 08:00 EDT; January 15 12:00 UTC is 07:00 EST.
+        assert_eq!(convert([2026, 7, 0, 1, 12, 0, 0, 0])[4], 8);
+        assert_eq!(convert([2026, 1, 0, 15, 12, 0, 0, 0])[4], 7);
+        // 2026's switches: March 8 07:00 UTC and November 1 06:00 UTC.
+        assert_eq!(convert([2026, 3, 0, 8, 6, 59, 0, 0])[4], 1);
+        assert_eq!(convert([2026, 3, 0, 8, 7, 0, 0, 0])[4], 3);
+        assert_eq!(convert([2026, 11, 0, 1, 5, 59, 0, 0])[4], 1);
+        assert_eq!(convert([2026, 11, 0, 1, 6, 0, 0, 0])[4], 1);
+        // No transitions: a fixed bias.
+        let mut fixed = [0u8; 172];
+        fixed[0..4].copy_from_slice(&(-60i32).to_le_bytes()); // UTC+1
+        let mut out = [0u16; 8];
+        unsafe { SystemTimeToTzSpecificLocalTime(fixed.as_ptr(), &[2026, 7, 0, 1, 12, 0, 0, 0], &mut out) };
+        assert_eq!(out[4], 13);
+    }
+
+    #[test]
+    fn version_checks() {
+        let mut info = [0u8; 284];
+        let set = |info: &mut [u8; 284], o: usize, v: u32| info[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        set(&mut info, 4, 6); // Windows 7: 6.1
+        set(&mut info, 8, 1);
+        // major/minor >= 6.1: true on Windows 10.
+        let ge = VerSetConditionMask(VerSetConditionMask(0, 2, 3), 1, 3);
+        assert_eq!(unsafe { VerifyVersionInfoW(info.as_ptr(), 3, ge) }, TRUE);
+        // major/minor == 6.1: false.
+        let eq = VerSetConditionMask(VerSetConditionMask(0, 2, 1), 1, 1);
+        assert_eq!(unsafe { VerifyVersionInfoW(info.as_ptr(), 3, eq) }, FALSE);
+        // Product type == VER_NT_SERVER (3): false on a workstation.
+        info[282] = 3;
+        assert_eq!(
+            unsafe { VerifyVersionInfoW(info.as_ptr(), 0x80, VerSetConditionMask(0, 0x80, 1)) },
+            FALSE
+        );
+        info[282] = 1;
+        assert_eq!(
+            unsafe { VerifyVersionInfoW(info.as_ptr(), 0x80, VerSetConditionMask(0, 0x80, 1)) },
+            TRUE
+        );
     }
 
     #[test]

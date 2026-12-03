@@ -252,9 +252,17 @@ pub fn with_stream<R>(fp: usize, default: R, f: impl FnOnce(&mut Stream) -> R) -
     }
 }
 
-/// Windows paths -> host paths: backslashes become slashes; `C:` (or no
-/// drive) is the host's root, and `E:` is the USB drive folder.
+/// Windows paths -> host paths: backslashes become slashes; `C:` is the
+/// host's root, and `E:` is the USB drive folder. A path rooted without a
+/// drive (`\saves`) is on the current directory's drive, as on Windows.
 pub fn host_path(raw: &str) -> String {
+    let rooted = (raw.starts_with('\\') || raw.starts_with('/')) && !raw.starts_with("\\\\") && !raw.starts_with("//");
+    if rooted {
+        let usb = crate::storage::usb_drive();
+        if std::env::current_dir().is_ok_and(|d| d.starts_with(&usb)) {
+            return host_path(&format!("E:{raw}"));
+        }
+    }
     // Extended-length (`\\?\C:\...`) and device (`\\.\`) prefixes.
     let raw = raw
         .strip_prefix(r"\\?\")

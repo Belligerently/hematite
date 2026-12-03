@@ -563,10 +563,11 @@ unsafe extern "win64" fn GetSystemTimePreciseAsFileTime(out: *mut u64) {
 
 static ENV: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 
-fn env_get(name: &str) -> Option<String> {
+/// The Win32 process environment (Get/SetEnvironmentVariable).
+pub(crate) fn env_get(name: &str) -> Option<String> {
     ENV.lock().ok()?.as_ref()?.get(&name.to_ascii_uppercase()).cloned()
 }
-fn env_set(name: &str, value: Option<String>) {
+pub(crate) fn env_set(name: &str, value: Option<String>) {
     let mut g = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let m = g.get_or_insert_with(HashMap::new);
     match value {
