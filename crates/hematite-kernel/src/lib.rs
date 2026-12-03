@@ -56,7 +56,9 @@ pub type ExportAddr = usize;
 /// (`KERNELX.dll`, `kernel32.dll`, `api-ms-win-core-synch-l1-2-0.dll`, ...)
 /// into a family key.
 pub fn dll_family(dll: &str) -> String {
-    let lower = dll.to_ascii_lowercase();
+    // "C:\Windows\System32\xinput1_4.dll" is the same DLL as "xinput1_4.dll".
+    let file = dll.rsplit(['\\', '/']).next().unwrap_or(dll);
+    let lower = file.to_ascii_lowercase();
     let stem = lower.strip_suffix(".dll").unwrap_or(&lower);
     if stem == "kernelx" || stem == "kernel32" || stem == "kernelbase" || stem == "ntdll" {
         return "kernel".into();
@@ -240,5 +242,7 @@ mod tests {
         assert!(!is_host_dll("zlib1.dll"));
         assert!(resolve("kernelx.dll", "ExitProcess").is_some());
         assert!(resolve("kernelx.dll", "NoSuchThing").is_none());
+        assert_eq!(dll_family("C:\\Windows\\System32\\KERNEL32.dll"), "kernel");
+        assert!(is_host_dll("C:\\Windows\\System32\\xinput1_4.dll"));
     }
 }

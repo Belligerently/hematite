@@ -2656,8 +2656,14 @@ mod tests {
 
     #[test]
     fn css_colors() {
-        assert_eq!(parse_css_color("#ff0000"), Some(eframe::egui::Color32::from_rgb(255, 0, 0)));
-        assert_eq!(parse_css_color("#f00"), Some(eframe::egui::Color32::from_rgb(255, 0, 0)));
+        assert_eq!(
+            parse_css_color("#ff0000"),
+            Some(eframe::egui::Color32::from_rgb(255, 0, 0))
+        );
+        assert_eq!(
+            parse_css_color("#f00"),
+            Some(eframe::egui::Color32::from_rgb(255, 0, 0))
+        );
         // Non-ASCII from a package manifest (this panicked).
         assert_eq!(parse_css_color("#€"), None);
         assert_eq!(parse_css_color("transparent"), None);

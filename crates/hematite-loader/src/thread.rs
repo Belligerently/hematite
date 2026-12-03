@@ -6,7 +6,7 @@
 //! uses FS on x86-64, so GS is free for us to point at a fake TEB.
 
 use std::cell::Cell;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use crate::{sys, Image, LoadError, TlsTemplate};
 
@@ -61,22 +61,37 @@ fn new_block(t: &TlsTemplate) -> u64 {
     Box::leak(block.into_boxed_slice()).as_mut_ptr() as u64
 }
 
-/// Give the current thread a TLS block for a module loaded after it started.
+/// The TLS arrays of live guest threads (as addresses), so a module loaded
+/// later gets a block in every thread, as Windows does. Locked after
+/// `TLS_MODULES` whenever both are held.
+static LIVE_ARRAYS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+/// Give every live guest thread a TLS block for a module loaded after it
+/// started. Each slot goes from 0 to a pointer once (an aligned 8-byte
+/// store), so threads reading their own array concurrently are fine.
 pub(crate) fn attach_module_tls(base: usize) {
-    let array = TLS_ARRAY.with(|a| a.get());
-    if array.is_null() {
+    let m = TLS_MODULES.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((slot, (_, t))) = m.iter().enumerate().find(|(_, (b, _))| *b == base) else {
+        return;
+    };
+    if slot >= TLS_ARRAY_SLOTS {
         return;
     }
-    let m = TLS_MODULES.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((slot, (_, t))) = m.iter().enumerate().find(|(_, (b, _))| *b == base) {
-        if slot < TLS_ARRAY_SLOTS {
-            unsafe {
-                if *array.add(slot) == 0 {
-                    *array.add(slot) = new_block(t);
-                }
-            }
+    for &array in LIVE_ARRAYS.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        let cell = unsafe { &*((array as *mut u64).add(slot) as *const std::sync::atomic::AtomicU64) };
+        if cell.load(std::sync::atomic::Ordering::Acquire) == 0 {
+            cell.store(new_block(t), std::sync::atomic::Ordering::Release);
         }
     }
+}
+
+/// The current thread no longer runs guest code.
+fn leave_guest() {
+    let array = TLS_ARRAY.with(|a| a.replace(std::ptr::null_mut())) as usize;
+    LIVE_ARRAYS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|&a| a != array);
 }
 
 /// Run a module's TLS callbacks with `reason`.
@@ -215,10 +230,18 @@ fn enter_guest(p: &Process, stack: usize, reason: u32) -> Result<(), LoadError> 
 
     // One per-thread block for every module with TLS, in its slot.
     let array = Box::leak(vec![0u64; TLS_ARRAY_SLOTS].into_boxed_slice());
-    for (slot, (_, t)) in TLS_MODULES.lock().unwrap_or_else(|e| e.into_inner()).iter().enumerate() {
-        if slot < TLS_ARRAY_SLOTS {
-            array[slot] = new_block(t);
+    {
+        let modules = TLS_MODULES.lock().unwrap_or_else(|e| e.into_inner());
+        for (slot, (_, t)) in modules.iter().enumerate() {
+            if slot < TLS_ARRAY_SLOTS {
+                array[slot] = new_block(t);
+            }
         }
+        // Registered under the modules lock, so no module can slip in between.
+        LIVE_ARRAYS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(array.as_ptr() as usize);
     }
     unsafe { put(teb, TEB_TLS_POINTER, array.as_ptr() as u64) };
     TLS_ARRAY.with(|a| a.set(array.as_mut_ptr()));
@@ -292,13 +315,18 @@ pub fn spawn_guest_thread(
         .stack_size(stack)
         .spawn(move || {
             let p = PROCESS.get().unwrap();
+            // Before any guest code (TLS callbacks, DllMain): the creator
+            // waits for this, and a suspended thread waits here for
+            // ResumeThread, as on Windows.
+            before_start();
             if let Err(e) = enter_guest(p, stack, DLL_THREAD_ATTACH) {
                 eprintln!("hematite: guest thread setup failed: {e}");
                 on_exit(u32::MAX);
                 return;
             }
-            before_start();
-            on_exit(call_guest(start, param));
+            let code = call_guest(start, param);
+            leave_guest();
+            on_exit(code);
         })
         .map(|_| ())
         .map_err(|e| LoadError::Map(format!("spawning guest thread: {e}")))

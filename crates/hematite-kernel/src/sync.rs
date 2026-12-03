@@ -84,6 +84,7 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
         AcquireSRWLockShared,
         ReleaseSRWLockShared,
         TryAcquireSRWLockExclusive,
+        TryAcquireSRWLockShared,
         InitOnceExecuteOnce,
         InitOnceBeginInitialize,
         InitOnceComplete,
@@ -148,6 +149,7 @@ unsafe extern "win64" fn DuplicateHandle(
 fn wait_code(r: WaitResult) -> u32 {
     match r {
         WaitResult::Object(i) => WAIT_OBJECT_0 + i as u32,
+        WaitResult::Abandoned(i) => 0x80 + i as u32, // WAIT_ABANDONED_0
         WaitResult::Timeout => WAIT_TIMEOUT,
         WaitResult::Invalid => {
             set_error(ERROR_INVALID_HANDLE);
@@ -163,6 +165,11 @@ extern "win64" fn WaitForSingleObjectEx(h: Handle, ms: u32, _alertable: BOOL) ->
     WaitForSingleObject(h, ms)
 }
 unsafe extern "win64" fn WaitForMultipleObjects(n: u32, hs: *const Handle, all: BOOL, ms: u32) -> u32 {
+    // MAXIMUM_WAIT_OBJECTS is 64.
+    if n == 0 || n > 64 || hs.is_null() {
+        set_error(87); // ERROR_INVALID_PARAMETER
+        return WAIT_FAILED;
+    }
     let list = std::slice::from_raw_parts(hs, n as usize);
     wait_code(handles::wait(list, all != 0, ms))
 }
@@ -217,7 +224,11 @@ extern "win64" fn ResetEvent(h: Handle) -> BOOL {
 
 fn new_mutex(owned: bool) -> Handle {
     let (owner, count) = if owned { (handles::current_tid(), 1) } else { (0, 0) };
-    handles::insert(Object::Mutex { owner, count })
+    handles::insert(Object::Mutex {
+        owner,
+        count,
+        abandoned: false,
+    })
 }
 extern "win64" fn CreateMutexA(_sa: usize, owned: BOOL, _name: usize) -> Handle {
     new_mutex(owned != 0)
@@ -231,7 +242,7 @@ extern "win64" fn CreateMutexExW(_sa: usize, _name: usize, flags: u32, _access: 
 extern "win64" fn ReleaseMutex(h: Handle) -> BOOL {
     let me = handles::current_tid();
     let r = handles::with(h, |o| match o {
-        Object::Mutex { owner, count } if *owner == me && *count > 0 => {
+        Object::Mutex { owner, count, .. } if *owner == me && *count > 0 => {
             *count -= 1;
             if *count == 0 {
                 *owner = 0;
@@ -266,7 +277,10 @@ extern "win64" fn CreateSemaphoreExW(_sa: usize, initial: i32, max: i32, _name: 
 unsafe extern "win64" fn ReleaseSemaphore(h: Handle, n: i32, prev: *mut i32) -> BOOL {
     let r = handles::with(h, |o| match o {
         Object::Semaphore { count, max } => {
-            if *count + n > *max {
+            if n <= 0 {
+                return Err(87); // ERROR_INVALID_PARAMETER
+            }
+            if count.checked_add(n).is_none_or(|c| c > *max) {
                 return Err(ERROR_TOO_MANY_POSTS);
             }
             let old = *count;
@@ -366,16 +380,23 @@ pub(crate) unsafe extern "win64" fn CreateThread(
         let _ = tx.send(handles::current_tid());
         handles::wait_until(h, |o| !matches!(o, Object::Thread { suspended: true, .. }));
     });
+    // The running thread holds its own reference to its object, so the
+    // creator closing its handle right away (a common "detach") doesn't
+    // destroy it while the thread still uses it.
+    handles::duplicate(h);
     let on_exit = Box::new(move |code: u32| {
+        handles::abandon_mutexes(handles::current_tid());
         handles::with(h, |o| {
             if let Object::Thread { done, exit_code, .. } = o {
                 *done = true;
                 *exit_code = code;
             }
         });
+        handles::close(h);
     });
     if let Err(e) = hematite_loader::spawn_guest_thread(start, param, stack, before, on_exit) {
         eprintln!("hematite: CreateThread: {e}");
+        handles::close(h);
         handles::close(h);
         set_error(ERROR_NOT_ENOUGH_MEMORY);
         return 0;
@@ -448,22 +469,81 @@ extern "win64" fn DeleteCriticalSection(cs: usize) {
     handles::crit_delete(cs);
 }
 
-// SRW locks are treated as exclusive locks for now (correct, just less concurrent).
+/// An SRW lock (keyed by its guest address): any number of readers, or
+/// one writer. Not re-entrant, as on Windows.
+struct Srw {
+    state: std::sync::Mutex<(u32, bool)>, // (readers, writer)
+    cv: std::sync::Condvar,
+}
+static SRWS: std::sync::Mutex<Option<std::collections::HashMap<usize, std::sync::Arc<Srw>>>> =
+    std::sync::Mutex::new(None);
+
+fn srw(addr: usize) -> std::sync::Arc<Srw> {
+    SRWS.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(Default::default)
+        .entry(addr)
+        .or_insert_with(|| {
+            std::sync::Arc::new(Srw {
+                state: std::sync::Mutex::new((0, false)),
+                cv: std::sync::Condvar::new(),
+            })
+        })
+        .clone()
+}
+
+fn srw_acquire(addr: usize, shared: bool, try_only: bool) -> bool {
+    let l = srw(addr);
+    let mut s = l.state.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        let free = if shared { !s.1 } else { !s.1 && s.0 == 0 };
+        if free {
+            if shared {
+                s.0 += 1;
+            } else {
+                s.1 = true;
+            }
+            return true;
+        }
+        if try_only {
+            return false;
+        }
+        s = l.cv.wait(s).unwrap_or_else(|e| e.into_inner());
+    }
+}
+
+fn srw_release(addr: usize, shared: bool) {
+    let l = srw(addr);
+    let mut s = l.state.lock().unwrap_or_else(|e| e.into_inner());
+    if shared {
+        s.0 = s.0.saturating_sub(1);
+    } else {
+        s.1 = false;
+    }
+    if s.0 == 0 && !s.1 {
+        drop(s);
+        l.cv.notify_all();
+    }
+}
+
 extern "win64" fn InitializeSRWLock(_l: usize) {}
 extern "win64" fn AcquireSRWLockExclusive(l: usize) {
-    handles::crit_enter(l, false);
+    srw_acquire(l, false, false);
 }
 extern "win64" fn ReleaseSRWLockExclusive(l: usize) {
-    handles::crit_leave(l);
+    srw_release(l, false);
 }
 extern "win64" fn AcquireSRWLockShared(l: usize) {
-    handles::crit_enter(l, false);
+    srw_acquire(l, true, false);
 }
 extern "win64" fn ReleaseSRWLockShared(l: usize) {
-    handles::crit_leave(l);
+    srw_release(l, true);
 }
 extern "win64" fn TryAcquireSRWLockExclusive(l: usize) -> u8 {
-    u8::from(handles::crit_enter(l, true))
+    u8::from(srw_acquire(l, false, true))
+}
+extern "win64" fn TryAcquireSRWLockShared(l: usize) -> u8 {
+    u8::from(srw_acquire(l, true, true))
 }
 
 /// `InitOnceExecuteOnce(INIT_ONCE*, PINIT_ONCE_FN, param, context)`.
@@ -565,12 +645,23 @@ fn condvar(addr: usize) -> std::sync::Arc<CondVar> {
 
 const ERROR_TIMEOUT: u32 = 1460;
 
-/// Shared sleep: release `lock` (a critical section or SRW lock address), wait, re-acquire.
+/// Sleep on a condition variable, releasing the critical section `lock`
+/// while asleep.
 pub(crate) fn condvar_sleep(cv_addr: usize, lock: usize, ms: u32) -> BOOL {
+    condvar_sleep_with(cv_addr, ms, || {
+        let depth = handles::crit_release_all(lock);
+        move || handles::crit_reenter(lock, depth)
+    })
+}
+
+/// Sleep on a condition variable: `release` drops the caller's lock (after
+/// the wake generation is read, so no wake-up is lost) and returns how to
+/// take it back.
+fn condvar_sleep_with<R: FnOnce()>(cv_addr: usize, ms: u32, release: impl FnOnce() -> R) -> BOOL {
     let cv = condvar(cv_addr);
     let mut gen = cv.generation.lock().unwrap_or_else(|e| e.into_inner());
     let start = *gen;
-    let depth = handles::crit_release_all(lock);
+    let reacquire = release();
     let mut timed_out = false;
     if ms == u32::MAX {
         while *gen == start {
@@ -592,7 +683,7 @@ pub(crate) fn condvar_sleep(cv_addr: usize, lock: usize, ms: u32) -> BOOL {
         }
     }
     drop(gen);
-    handles::crit_reenter(lock, depth);
+    reacquire();
     if timed_out {
         set_error(ERROR_TIMEOUT);
         FALSE
@@ -609,8 +700,15 @@ extern "win64" fn InitializeConditionVariable(cv: *mut usize) {
 extern "win64" fn SleepConditionVariableCS(cv: usize, cs: usize, ms: u32) -> BOOL {
     condvar_sleep(cv, cs, ms)
 }
-extern "win64" fn SleepConditionVariableSRW(cv: usize, srw: usize, ms: u32, _flags: u32) -> BOOL {
-    condvar_sleep(cv, srw, ms)
+/// CONDITION_VARIABLE_LOCKMODE_SHARED (1): the caller holds `srw` shared.
+extern "win64" fn SleepConditionVariableSRW(cv: usize, srw: usize, ms: u32, flags: u32) -> BOOL {
+    let shared = flags & 1 != 0;
+    condvar_sleep_with(cv, ms, || {
+        srw_release(srw, shared);
+        move || {
+            srw_acquire(srw, shared, false);
+        }
+    })
 }
 /// Wake one or all sleepers on the condition variable at `cv`.
 pub(crate) fn condvar_wake(cv: usize, all: bool) {
@@ -698,7 +796,19 @@ fn slot_set(v: &'static std::thread::LocalKey<RefCell<Vec<usize>>>, i: u32, val:
     })
 }
 
+/// Freed TLS indexes, reused by TlsAlloc. Each index has a generation;
+/// a value stored under an older generation reads as 0, as Windows clears
+/// a reused index in every thread.
+static FREE_TLS: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+static TLS_GEN: [AtomicU32; TLS_SLOTS as usize] = [const { AtomicU32::new(0) }; TLS_SLOTS as usize];
+thread_local! {
+    static TLS_SET_GEN: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+}
+
 extern "win64" fn TlsAlloc() -> u32 {
+    if let Some(i) = FREE_TLS.lock().unwrap_or_else(|e| e.into_inner()).pop() {
+        return i;
+    }
     let i = NEXT_TLS.fetch_add(1, Ordering::Relaxed);
     if i >= TLS_SLOTS {
         u32::MAX // TLS_OUT_OF_INDEXES
@@ -706,14 +816,40 @@ extern "win64" fn TlsAlloc() -> u32 {
         i
     }
 }
-extern "win64" fn TlsFree(_i: u32) -> BOOL {
+extern "win64" fn TlsFree(i: u32) -> BOOL {
+    if i >= NEXT_TLS.load(Ordering::Relaxed).min(TLS_SLOTS) {
+        set_error(87);
+        return FALSE;
+    }
+    TLS_GEN[i as usize].fetch_add(1, Ordering::AcqRel);
+    FREE_TLS.lock().unwrap_or_else(|e| e.into_inner()).push(i);
     TRUE
 }
 extern "win64" fn TlsGetValue(i: u32) -> usize {
     set_error(0);
+    if i >= TLS_SLOTS {
+        return 0;
+    }
+    let current = TLS_GEN[i as usize].load(Ordering::Acquire);
+    let set = TLS_SET_GEN.with(|g| g.borrow().get(i as usize).copied().unwrap_or(0));
+    if set != current {
+        return 0;
+    }
     slot_get(&TLS, i)
 }
 extern "win64" fn TlsSetValue(i: u32, v: usize) -> BOOL {
+    if i >= TLS_SLOTS {
+        set_error(87);
+        return FALSE;
+    }
+    let current = TLS_GEN[i as usize].load(Ordering::Acquire);
+    TLS_SET_GEN.with(|g| {
+        let mut g = g.borrow_mut();
+        if g.len() <= i as usize {
+            g.resize(i as usize + 1, 0);
+        }
+        g[i as usize] = current;
+    });
     slot_set(&TLS, i, v);
     TRUE
 }

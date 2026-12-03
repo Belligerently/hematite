@@ -51,6 +51,9 @@ pub enum Object {
     Mutex {
         owner: u32,
         count: u32,
+        /// Its owner exited without releasing it; the next wait reports
+        /// WAIT_ABANDONED.
+        abandoned: bool,
     },
     Semaphore {
         count: i32,
@@ -79,19 +82,26 @@ impl Object {
     }
 
     /// Side effects of a successful wait (auto-reset, ownership, counts).
-    fn consume(&mut self, tid: u32) {
+    /// True when it took over an abandoned mutex.
+    fn consume(&mut self, tid: u32) -> bool {
         match self {
             Object::Event {
                 manual_reset: false,
                 signaled,
             } => *signaled = false,
-            Object::Mutex { owner, count } => {
+            Object::Mutex {
+                owner,
+                count,
+                abandoned,
+            } => {
                 *owner = tid;
                 *count += 1;
+                return std::mem::take(abandoned);
             }
             Object::Semaphore { count, .. } => *count -= 1,
             _ => {}
         }
+        false
     }
 }
 
@@ -174,6 +184,8 @@ pub fn current_tid() -> u32 {
 
 pub enum WaitResult {
     Object(usize),
+    /// The object at this index was a mutex whose owner exited holding it.
+    Abandoned(usize),
     Timeout,
     Invalid,
 }
@@ -191,13 +203,18 @@ pub fn wait(handles: &[Handle], wait_all: bool, timeout_ms: u32) -> WaitResult {
         let ready: Vec<bool> = handles.iter().map(|h| t.objects[h].obj.is_signaled(tid)).collect();
         if wait_all {
             if ready.iter().all(|&r| r) {
-                for h in handles {
-                    t.objects.get_mut(h).unwrap().obj.consume(tid);
+                let mut abandoned = None;
+                for (i, h) in handles.iter().enumerate() {
+                    if t.objects.get_mut(h).unwrap().obj.consume(tid) && abandoned.is_none() {
+                        abandoned = Some(i);
+                    }
                 }
-                return WaitResult::Object(0);
+                return abandoned.map_or(WaitResult::Object(0), WaitResult::Abandoned);
             }
         } else if let Some(i) = ready.iter().position(|&r| r) {
-            t.objects.get_mut(&handles[i]).unwrap().obj.consume(tid);
+            if t.objects.get_mut(&handles[i]).unwrap().obj.consume(tid) {
+                return WaitResult::Abandoned(i);
+            }
             return WaitResult::Object(i);
         }
         match deadline {
@@ -211,6 +228,27 @@ pub fn wait(handles: &[Handle], wait_all: bool, timeout_ms: u32) -> WaitResult {
             }
         }
     }
+}
+
+/// A thread exited: release the mutexes it still owns, marked abandoned.
+pub fn abandon_mutexes(tid: u32) {
+    let mut g = lock();
+    for e in table(&mut g).objects.values_mut() {
+        if let Object::Mutex {
+            owner,
+            count,
+            abandoned,
+        } = &mut e.obj
+        {
+            if *owner == tid && *count > 0 {
+                *owner = 0;
+                *count = 0;
+                *abandoned = true;
+            }
+        }
+    }
+    drop(g);
+    CHANGED.notify_all();
 }
 
 /// Block until `cond` holds for the object behind `h` (used for CREATE_SUSPENDED).

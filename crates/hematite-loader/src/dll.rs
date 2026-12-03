@@ -72,8 +72,42 @@ fn normalize(name: &str) -> String {
     }
 }
 
+/// The loader lock: one thread at a time finds, maps, links and initializes
+/// DLLs, so no thread sees a DLL that's mapped but not yet linked or whose
+/// DllMain hasn't run. Re-entrant, so DllMain can call LoadLibrary.
+struct LoaderLock {
+    state: Mutex<(i64, u32)>, // (owner tid, depth)
+    cv: std::sync::Condvar,
+}
+static LOADER_LOCK: LoaderLock = LoaderLock {
+    state: Mutex::new((0, 0)),
+    cv: std::sync::Condvar::new(),
+};
+struct LoaderGuard;
+impl Drop for LoaderGuard {
+    fn drop(&mut self) {
+        let mut s = LOADER_LOCK.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.1 -= 1;
+        if s.1 == 0 {
+            s.0 = 0;
+            LOADER_LOCK.cv.notify_all();
+        }
+    }
+}
+fn loader_lock() -> LoaderGuard {
+    let me = unsafe { crate::sys::syscall(crate::sys::SYS_GETTID) } as i64;
+    let mut s = LOADER_LOCK.state.lock().unwrap_or_else(|e| e.into_inner());
+    while s.0 != 0 && s.0 != me {
+        s = LOADER_LOCK.cv.wait(s).unwrap_or_else(|e| e.into_inner());
+    }
+    s.0 = me;
+    s.1 += 1;
+    LoaderGuard
+}
+
 /// Resolve an import against guest DLLs, loading the DLL if needed.
 pub(crate) fn resolve_guest(dll: &str, sym: &ImportName) -> Option<usize> {
+    let _lock = loader_lock();
     let config = CONFIG.get()?;
     if (config.is_host_dll)(dll) {
         return None;
@@ -271,6 +305,7 @@ pub(crate) fn thread_attach() {
 
 /// `LoadLibrary`: load (and initialize) a guest DLL; returns its HMODULE.
 pub fn load_library(name: &str) -> Option<usize> {
+    let _lock = loader_lock();
     let config = CONFIG.get()?;
     if (config.is_host_dll)(name) {
         return None;
@@ -291,8 +326,12 @@ pub fn load_library(name: &str) -> Option<usize> {
 /// directory, then each search folder (so `cores\\x.dll` finds the
 /// package's `cores` folder).
 pub fn load_library_path(path: &str) -> Option<usize> {
+    let _lock = loader_lock();
     let config = CONFIG.get()?;
     let name = normalize(path);
+    if (config.is_host_dll)(&name) {
+        return None;
+    }
     if let Some(b) = find_loaded(&name) {
         run_pending_inits(false);
         return Some(b);

@@ -89,7 +89,13 @@ fn module_handle(dll: &str) -> Option<usize> {
         return None;
     }
     let mut m = MODULES.lock().unwrap_or_else(|e| e.into_inner());
-    let key = dll.to_ascii_lowercase();
+    // One handle per DLL, however it was named ("kernel32", a full path...).
+    let file = dll.rsplit(['\\', '/']).next().unwrap_or(dll).to_ascii_lowercase();
+    let key = if file.contains('.') {
+        file
+    } else {
+        format!("{file}.dll")
+    };
     let i = match m.iter().position(|n| *n == key) {
         Some(i) => i,
         None => {
@@ -145,8 +151,16 @@ unsafe extern "win64" fn GetModuleHandleA(name: *const c_char) -> usize {
 unsafe extern "win64" fn GetModuleHandleW(name: *const u16) -> usize {
     get_module((!name.is_null()).then(|| wstr(name)))
 }
-unsafe extern "win64" fn GetModuleHandleExW(_flags: u32, name: *const u16, out: *mut usize) -> BOOL {
-    let h = GetModuleHandleW(name);
+unsafe extern "win64" fn GetModuleHandleExW(flags: u32, name: *const u16, out: *mut usize) -> BOOL {
+    // GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS: `name` is an address inside the module.
+    let h = if flags & 4 != 0 {
+        hematite_loader::module_containing(name as usize).map_or(0, |m| m.base)
+    } else {
+        GetModuleHandleW(name)
+    };
+    if h == 0 {
+        set_error(ERROR_MOD_NOT_FOUND);
+    }
     if !out.is_null() {
         *out = h;
     }
@@ -242,7 +256,10 @@ unsafe fn copy_out_narrow(s: &[u8], buf: *mut u8, size: u32) -> u32 {
     std::ptr::copy_nonoverlapping(s.as_ptr(), buf, n);
     *buf.add(n) = 0;
     if n < s.len() {
+        // Truncated: Windows returns the buffer size, which callers test
+        // to grow their buffer.
         set_error(ERROR_INSUFFICIENT_BUFFER);
+        return size;
     }
     n as u32
 }
@@ -255,7 +272,10 @@ unsafe fn copy_out_wide(s: &[u16], buf: *mut u16, size: u32) -> u32 {
     std::ptr::copy_nonoverlapping(s.as_ptr(), buf, n);
     *buf.add(n) = 0;
     if n < s.len() {
+        // Truncated: Windows returns the buffer size, which callers test
+        // to grow their buffer.
         set_error(ERROR_INSUFFICIENT_BUFFER);
+        return size;
     }
     n as u32
 }
