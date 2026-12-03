@@ -2595,6 +2595,16 @@ impl eframe::App for HematiteApp {
                 self.updater.install(ctx, r);
             }
         }
+        // "restart": once installed, press Restart now (the new process,
+        // which inherits this environment, takes the screenshot).
+        if update_mode.as_deref() == Some("restart") && self.updater.installed() {
+            match update::restart() {
+                Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                Err(e) => eprintln!("hematite-gui: restart failed: {e}"),
+            }
+            self.automation = None;
+            return;
+        }
         let update_busy = match (update_mode.as_deref(), self.updater.status()) {
             (Some("progress"), Status::Downloading { done, total, .. }) => total == 0 || done * 100 / total < 40,
             (Some(_), Status::Available(_) | Status::Checking) => true,

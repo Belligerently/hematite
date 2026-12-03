@@ -210,7 +210,7 @@ a plausible success value and leave a comment explaining why.
 | `HEMATITE_GUI_PAGE=library\|title\|console\|settings` | Page for the screenshot |
 | `HEMATITE_GUI_SELECT=<name>` | Select the first title whose name contains this |
 | `HEMATITE_GUI_AUTORUN=1` | Run the selected title and wait for it before the screenshot |
-| `HEMATITE_GUI_UPDATE=install\|progress` | With `HEMATITE_UPDATE_URL`: press *Update now*, then shoot when it's installed or partway through the download |
+| `HEMATITE_GUI_UPDATE=install\|progress\|restart` | With `HEMATITE_UPDATE_URL`: press *Update now*, then shoot when it's installed or partway through the download, or press *Restart now* and let the restarted program shoot |
 | `HEMATITE_UPDATE_URL=url` | Check this URL (GitHub release JSON) for updates instead of the latest GitHub release |
 | `HEMATITE_RELEASE=1` | Build-time: stamp a plain release version |
 | `HEMATITE_PREBUILT=1` | Build-time: a CI build the app may update in place (release builds are too) |

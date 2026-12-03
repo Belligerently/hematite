@@ -5,8 +5,9 @@
 //! Optional: `HEMATITE_GUI_PAGE=library|title|console|settings`,
 //! `HEMATITE_GUI_SELECT=<part of a title name>`, `HEMATITE_GUI_AUTORUN=1` (run the selected
 //! title and wait for it to exit before the screenshot),
-//! `HEMATITE_GUI_UPDATE=install|progress` (with `HEMATITE_UPDATE_URL`: press
-//! "Update now" and shoot when it's done, or partway through the download).
+//! `HEMATITE_GUI_UPDATE=install|progress|restart` (with `HEMATITE_UPDATE_URL`:
+//! press "Update now" and shoot when it's done, or partway through the
+//! download, or press "Restart now" and let the restarted program shoot).
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -18,7 +19,7 @@ use crate::app::Page;
 pub struct Automation {
     pub page: Page,
     pub select: Option<String>,
-    /// `HEMATITE_GUI_UPDATE`: "install" or "progress".
+    /// `HEMATITE_GUI_UPDATE`: "install", "progress" or "restart".
     pub update: Option<String>,
     autorun: bool,
     started_run: bool,
