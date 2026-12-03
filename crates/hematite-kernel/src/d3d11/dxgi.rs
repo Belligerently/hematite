@@ -1001,8 +1001,15 @@ unsafe fn present(this: u64, sync: u32) -> HRESULT {
     let n = s.presents.fetch_add(1, Ordering::Relaxed) + 1;
     if n.is_multiple_of(120) && std::env::var_os("HEMATITE_D3D11_STATS").is_some() {
         let v: Vec<u64> = crate::vk::STATS.iter().map(|c| c.swap(0, Ordering::Relaxed)).collect();
+        static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+        let now = std::time::Instant::now();
+        let fps = LAST
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .replace(now)
+            .map_or(0.0, |t| 120.0 / now.duration_since(t).as_secs_f64());
         eprintln!(
-            "hematite: per frame: {:.1} submits, {:.1} passes, {:.1} other operations, {:.2} ms waiting",
+            "hematite: {fps:.0} fps; per frame: {:.1} submits, {:.1} passes, {:.1} other operations, {:.2} ms waiting",
             v[0] as f64 / 120.0,
             v[1] as f64 / 120.0,
             v[2] as f64 / 120.0,

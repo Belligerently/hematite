@@ -366,7 +366,21 @@ pub fn close(fp: usize) -> bool {
     }
     let s = registry().as_mut().and_then(|m| m.remove(&fp));
     match s {
-        Some(s) => s.lock().unwrap_or_else(|e| e.into_inner()).flush(),
+        Some(s) => {
+            let fd = {
+                use std::os::fd::AsRawFd;
+                match &s.lock().unwrap_or_else(|e| e.into_inner()).backing {
+                    Backing::File(f) => Some(f.as_raw_fd()),
+                    Backing::Std(_) => None,
+                }
+            };
+            let ok = s.lock().unwrap_or_else(|e| e.into_inner()).flush();
+            drop(s); // closes the descriptor (the last reference)
+            if let Some(fd) = fd {
+                super::osf_release(fd);
+            }
+            ok
+        }
         None => false,
     }
 }

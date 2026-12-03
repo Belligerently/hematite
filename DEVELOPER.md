@@ -199,11 +199,12 @@ a plausible success value and leave a comment explaining why.
 | `HEMATITE_TRACE_WINRT=1` | Log WinRT activations, `QueryInterface` calls, `RunAsync` and async completions |
 | `HEMATITE_DEVICE_FAMILY=Windows.Desktop` | Tell the title it runs on a Windows PC (default: Xbox); `run --desktop` and the title settings set it |
 | `HEMATITE_D3D11=0` | Turn off Direct3D 11 (titles then see a PC without Direct3D) |
-| `HEMATITE_D3D11_STATS=1` | Print Vulkan submissions, render passes and other operations per frame every 120 frames |
+| `HEMATITE_D3D11_STATS=1` | Every 120 frames: the frame rate over them, and Vulkan submissions, render passes and other operations per frame |
 | `HEMATITE_DUMP_SHADERS=1` | Write each D3D11 shader's DXBC and translated SPIR-V to `hematite-shader-N.{dxbc,spv}` |
 | `HEMATITE_DLL_PATH=dir:dir` | More folders to search for guest DLLs (after the title's folder; then the `dlls` folder beside Hematite's binaries, then mingw-w64's runtime folder) |
 | `HEMATITE_USB_DRIVE=/path` | The folder titles see as the USB drive `E:\\` (default `~/.local/share/hematite/usb`; the desktop app passes its setting) |
 | `HEMATITE_AUDIO=off` | Mix audio silently (no audio server needed); `run --mute` sets it |
+| `HEMATITE_AUDIO_TRACE=1` | Once a second: how much audio played from an empty queue (a title that can't keep up, or stalls), queue lengths, buffers submitted and finished |
 | `HEMATITE_SCREENSHOT=frame.ppm` | Save a GL title's frame 3 s after its first (`HEMATITE_SCREENSHOT_MS` to change), and print the frame rate |
 | `HEMATITE_INPUT="2500:Down,3000:click=600;330"` | Play input after the window opens (ms): key names, `move=x;y`, `click=x;y`, `wheel=n` (DIPs) |
 | `HEMATITE_GUI_SCREENSHOT=out.ppm` | Render a GUI page, save a screenshot and exit |

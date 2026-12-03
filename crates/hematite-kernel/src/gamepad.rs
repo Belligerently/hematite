@@ -239,11 +239,17 @@ impl Drop for Device {
 struct Pads {
     devices: Vec<Device>,
     last_scan: Option<Instant>,
+    /// Input devices already found not to be gamepads (keyboards, mice,
+    /// buttons...). Closing an input device is slow (the kernel waits for
+    /// its readers), so they aren't opened again on every rescan; one that
+    /// disappears is forgotten, so a new device on its node is checked.
+    not_pads: Vec<PathBuf>,
 }
 
 static PADS: Mutex<Pads> = Mutex::new(Pads {
     devices: Vec::new(),
     last_scan: None,
+    not_pads: Vec::new(),
 });
 
 const fn ioc_read(nr: u64, size: u64) -> u64 {
@@ -305,15 +311,17 @@ fn rescan(pads: &mut Pads) {
             .and_then(|n| n.to_string_lossy().trim_start_matches("event").parse::<u32>().ok())
             .unwrap_or(u32::MAX)
     });
+    pads.not_pads.retain(|p| paths.contains(p));
     for p in paths {
         if pads.devices.len() >= 4 {
             break;
         }
-        if pads.devices.iter().any(|d| d.path == p) {
+        if pads.devices.iter().any(|d| d.path == p) || pads.not_pads.contains(&p) {
             continue;
         }
-        if let Some(d) = open_gamepad(&p) {
-            pads.devices.push(d);
+        match open_gamepad(&p) {
+            Some(d) => pads.devices.push(d),
+            None => pads.not_pads.push(p),
         }
     }
 }
