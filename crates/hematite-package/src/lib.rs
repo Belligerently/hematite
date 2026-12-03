@@ -60,7 +60,7 @@ impl Manifest {
     }
 
     pub fn title(&self) -> &str {
-        self.display_name.as_deref().unwrap_or(&self.identity_name)
+        self.display_name.as_deref().unwrap_or(self.identity_name.as_str())
     }
 }
 
@@ -342,6 +342,13 @@ mod tests {
         assert_eq!(m.executable, "bin/Game.exe");
         assert_eq!(m.tile_logo.as_deref(), Some("Assets/Square150x150Logo.png"));
         assert_eq!(m.tile_background.as_deref(), Some("#1E1E1E"));
+    }
+
+    #[test]
+    fn title_falls_back_to_identity_without_a_display_name() {
+        let xml = SAMPLE.replace("<DisplayName>Example Game</DisplayName>", "");
+        let manifest = Manifest::parse(&xml).unwrap();
+        assert_eq!(manifest.title(), "Example.Game");
     }
 
     #[test]
