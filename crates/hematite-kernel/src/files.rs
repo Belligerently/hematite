@@ -14,6 +14,9 @@ use crate::{sys, ExportAddr};
 
 pub struct OpenFile {
     pub file: Mutex<File>,
+    /// The host descriptor, fixed for the file's life: read without
+    /// waiting on `file`, which I/O holds.
+    pub fd: i32,
 }
 
 const GENERIC_READ: u32 = 0x8000_0000;
@@ -141,7 +144,11 @@ fn create(path: &str, access: u32, disposition: u32) -> Handle {
             if matches!(disposition, OPEN_ALWAYS | CREATE_ALWAYS) {
                 set_error(if existed { 183 } else { 0 }); // ERROR_ALREADY_EXISTS
             }
-            handles::insert(Object::File(Arc::new(OpenFile { file: Mutex::new(f) })))
+            let fd = std::os::fd::AsRawFd::as_raw_fd(&f);
+            handles::insert(Object::File(Arc::new(OpenFile {
+                file: Mutex::new(f),
+                fd,
+            })))
         }
         Err(e) => {
             set_error(io_error(&e));
@@ -978,8 +985,7 @@ extern "win64" fn UnmapViewOfFile(addr: usize) -> BOOL {
 
 /// The host file descriptor behind a file HANDLE (for `_open_osfhandle`).
 pub(crate) fn raw_fd(h: Handle) -> Option<i32> {
-    use std::os::fd::AsRawFd;
-    file_of(h).map(|f| f.file.lock().unwrap_or_else(|e| e.into_inner()).as_raw_fd())
+    file_of(h).map(|f| f.fd)
 }
 
 /// `GetFileInformationByHandle(h, BY_HANDLE_FILE_INFORMATION*)` (52 bytes:
