@@ -374,11 +374,12 @@ pub fn close(fp: usize) -> bool {
                     Backing::Std(_) => None,
                 }
             };
+            // Untrack before the descriptor closes, so its number can't be
+            // reused and re-registered in between.
+            let owned = fd.and_then(super::osf_take);
             let ok = s.lock().unwrap_or_else(|e| e.into_inner()).flush();
             drop(s); // closes the descriptor (the last reference)
-            if let Some(fd) = fd {
-                super::osf_release(fd);
-            }
+            super::osf_close(owned);
             ok
         }
         None => false,

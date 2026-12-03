@@ -241,8 +241,9 @@ unsafe extern "win64" fn _close(fd: i32) -> i32 {
     if (0..3).contains(&fd) {
         return 0;
     }
+    let owned = super::osf_take(fd);
     let r = errno_of(libc::close(fd));
-    super::osf_release(fd);
+    super::osf_close(owned);
     r
 }
 unsafe extern "win64" fn _filelengthi64(fd: i32) -> i64 {
@@ -922,10 +923,13 @@ unsafe extern "win64" fn _dup2(from: i32, to: i32) -> i32 {
     extern "C" {
         fn dup2(a: i32, b: i32) -> i32;
     }
+    // dup2 closes `to` first: so does the handle it owned.
+    let owned = super::osf_take(to);
     if dup2(from, to) < 0 {
         sync_errno();
         -1
     } else {
+        super::osf_close(owned);
         0
     }
 }
