@@ -261,8 +261,9 @@ const fn ioc_read(nr: u64, size: u64) -> u64 {
 /// What opening an input device found.
 enum Probe {
     Pad(Box<Device>),
-    /// Not a gamepad: the inode of the device that was checked.
-    NotPad(u64),
+    /// Not a gamepad: the inode of the device that was checked (`None` if
+    /// it couldn't be read; such a device isn't remembered).
+    NotPad(Option<u64>),
     /// Couldn't open it (yet): try again on the next scan.
     Unavailable,
 }
@@ -289,7 +290,7 @@ fn open_gamepad(path: &std::path::Path) -> Probe {
         let ino = {
             use std::os::unix::fs::MetadataExt;
             let f = std::mem::ManuallyDrop::new(unsafe { <std::fs::File as std::os::fd::FromRawFd>::from_raw_fd(fd) });
-            f.metadata().map_or(0, |m| m.ino())
+            f.metadata().map(|m| m.ino()).ok()
         };
         unsafe { close(fd) };
         return Probe::NotPad(ino);
@@ -336,19 +337,22 @@ fn rescan(pads: &mut Pads) {
             .unwrap_or(u32::MAX)
     });
     use std::os::unix::fs::MetadataExt;
-    let inode = |p: &std::path::Path| std::fs::metadata(p).map_or(0, |m| m.ino());
-    let current: Vec<(PathBuf, u64)> = paths.iter().map(|p| (p.clone(), inode(p))).collect();
-    pads.not_pads.retain(|known| current.contains(known));
+    // A node whose identity can't be read matches nothing in the cache.
+    let inode = |p: &std::path::Path| std::fs::metadata(p).map(|m| m.ino()).ok();
+    let current: Vec<(PathBuf, Option<u64>)> = paths.iter().map(|p| (p.clone(), inode(p))).collect();
+    pads.not_pads
+        .retain(|(p, i)| current.iter().any(|(q, j)| q == p && *j == Some(*i)));
     for (p, ino) in current {
         if pads.devices.len() >= 4 {
             break;
         }
-        if pads.devices.iter().any(|d| d.path == p) || pads.not_pads.iter().any(|(q, i)| *q == p && *i == ino) {
+        if pads.devices.iter().any(|d| d.path == p) || pads.not_pads.iter().any(|(q, i)| *q == p && Some(*i) == ino) {
             continue;
         }
         match open_gamepad(&p) {
             Probe::Pad(d) => pads.devices.push(*d),
-            Probe::NotPad(checked) => pads.not_pads.push((p, checked)),
+            Probe::NotPad(Some(checked)) => pads.not_pads.push((p, checked)),
+            Probe::NotPad(None) => {}
             Probe::Unavailable => {}
         }
     }

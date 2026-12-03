@@ -1918,6 +1918,9 @@ extern "win64" fn _open_osfhandle(h: usize, _flags: i32) -> i32 {
 }
 /// The handle a descriptor was made from (or a standard stream's).
 extern "win64" fn _get_osfhandle(fd: i32) -> isize {
+    // Serialized with adoption, close and replacement, so a lookup never
+    // sees a replacement that's still in progress.
+    let _ops = FD_OPS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(&h) = OSF
         .lock()
         .unwrap_or_else(|e| e.into_inner())
