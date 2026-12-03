@@ -143,6 +143,35 @@ pub fn resolve(name: &str) -> Option<ExportAddr> {
         _wfopen_s,
         _ftime64,
         tmpnam,
+        _wfreopen,
+        _wfreopen_s,
+        _atoi64,
+        _sopen,
+        _strlwr,
+        _strupr,
+        raise,
+        _wgetenv,
+        abs,
+        labs,
+        mbtowc,
+        wctomb,
+        _getdrives,
+        setbuf,
+        _popen,
+        _wpopen,
+        _pclose,
+        _hypot,
+        _utime,
+        _memicmp,
+        frexp,
+        wcsrchr,
+        wcsncmp,
+        _dup2,
+        __doserrno,
+        _locking,
+        _wsystem,
+        _wgetcwd,
+        _wchdir,
     )
 }
 
@@ -708,6 +737,242 @@ unsafe extern "win64" fn tmpnam(buf: *mut c_char) -> *mut c_char {
     dst
 }
 
+unsafe extern "win64" fn _wfreopen(path: *const u16, mode: *const u16, fp: usize) -> usize {
+    if path.is_null() {
+        return fp;
+    }
+    if stdio::reopen(fp, &stdio::wstr(path), &stdio::wstr(mode)) {
+        fp
+    } else {
+        0
+    }
+}
+unsafe extern "win64" fn _wfreopen_s(out: *mut usize, path: *const u16, mode: *const u16, fp: usize) -> i32 {
+    let r = _wfreopen(path, mode, fp);
+    if !out.is_null() {
+        *out = r;
+    }
+    if r == 0 {
+        super::_errno_value()
+    } else {
+        0
+    }
+}
+unsafe extern "win64" fn _atoi64(s: *const c_char) -> i64 {
+    super::libc::strtoll(s, std::ptr::null_mut(), 10)
+}
+/// `_sopen(path, flags, share, pmode)`: sharing modes aren't enforced.
+unsafe extern "win64" fn _sopen(path: *const c_char, flags: i32, _share: i32, pmode: u32) -> i32 {
+    open_path(narrow(path), flags, pmode)
+}
+unsafe extern "win64" fn _strlwr(s: *mut u8) -> *mut u8 {
+    let mut p = s;
+    while !p.is_null() && *p != 0 {
+        *p = (*p).to_ascii_lowercase();
+        p = p.add(1);
+    }
+    s
+}
+unsafe extern "win64" fn _strupr(s: *mut u8) -> *mut u8 {
+    let mut p = s;
+    while !p.is_null() && *p != 0 {
+        *p = (*p).to_ascii_uppercase();
+        p = p.add(1);
+    }
+    s
+}
+/// `raise(sig)`: SIGABRT (22) ends the process as abort() does; other
+/// signals have no handlers to run here.
+extern "win64" fn raise(sig: i32) -> i32 {
+    if sig == 22 {
+        crate::crt::stdio::flush_all();
+        std::process::exit(3);
+    }
+    0
+}
+/// The wide form of a variable set with `_putenv`.
+unsafe extern "win64" fn _wgetenv(name: *const u16) -> *const u16 {
+    thread_local! {
+        static WIDE: std::cell::RefCell<HashMap<String, Vec<u16>>> = std::cell::RefCell::new(HashMap::new());
+    }
+    let name = stdio::wstr(name);
+    let Some(p) = getenv(&name) else {
+        return std::ptr::null();
+    };
+    let value = std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned();
+    WIDE.with(|w| {
+        let mut w = w.borrow_mut();
+        let v = w.entry(name).or_default();
+        *v = value.encode_utf16().chain(std::iter::once(0)).collect();
+        v.as_ptr()
+    })
+}
+extern "win64" fn abs(x: i32) -> i32 {
+    x.wrapping_abs()
+}
+extern "win64" fn labs(x: i32) -> i32 {
+    x.wrapping_abs()
+}
+/// "C" locale: one byte is one character.
+unsafe extern "win64" fn mbtowc(out: *mut u16, s: *const u8, n: usize) -> i32 {
+    if s.is_null() {
+        return 0; // no shift states
+    }
+    if n == 0 {
+        return -1;
+    }
+    if !out.is_null() {
+        *out = *s as u16;
+    }
+    i32::from(*s != 0)
+}
+unsafe extern "win64" fn wctomb(out: *mut u8, wc: u16) -> i32 {
+    if out.is_null() {
+        return 0;
+    }
+    if wc > 0xff {
+        set_errno(42); // EILSEQ
+        return -1;
+    }
+    *out = wc as u8;
+    1
+}
+/// Drives C: and E: (the USB drive), as GetLogicalDrives says.
+extern "win64" fn _getdrives() -> u32 {
+    (1 << 2) | (1 << 4)
+}
+extern "win64" fn setbuf(_fp: usize, _buf: usize) {}
+/// No command interpreter: pipes to commands can't be opened.
+extern "win64" fn _popen(_cmd: usize, _mode: usize) -> usize {
+    set_errno(2);
+    0
+}
+extern "win64" fn _wpopen(_cmd: usize, _mode: usize) -> usize {
+    set_errno(2);
+    0
+}
+extern "win64" fn _pclose(_fp: usize) -> i32 {
+    -1
+}
+extern "win64" fn _hypot(x: f64, y: f64) -> f64 {
+    x.hypot(y)
+}
+/// On x64, msvcrt's `time_t` (and so `_utime`'s times) is 64-bit.
+unsafe extern "win64" fn _utime(path: *const c_char, times: *const i64) -> i32 {
+    utime(narrow(path), times)
+}
+unsafe extern "win64" fn _memicmp(a: *const u8, b: *const u8, n: usize) -> i32 {
+    for i in 0..n {
+        let (x, y) = ((*a.add(i)).to_ascii_lowercase(), (*b.add(i)).to_ascii_lowercase());
+        if x != y {
+            return x as i32 - y as i32;
+        }
+    }
+    0
+}
+unsafe extern "win64" fn frexp(x: f64, exp: *mut i32) -> f64 {
+    if x == 0.0 || !x.is_finite() {
+        if !exp.is_null() {
+            *exp = 0;
+        }
+        return x;
+    }
+    let bits = x.to_bits();
+    let raw = ((bits >> 52) & 0x7ff) as i32;
+    let (m, e) = if raw == 0 {
+        // Subnormal: scale into the normal range first.
+        let y = x * 2f64.powi(54);
+        let r = ((y.to_bits() >> 52) & 0x7ff) as i32;
+        (
+            f64::from_bits((y.to_bits() & !(0x7ff << 52)) | (1022 << 52)),
+            r - 1022 - 54,
+        )
+    } else {
+        (f64::from_bits((bits & !(0x7ff << 52)) | (1022 << 52)), raw - 1022)
+    };
+    if !exp.is_null() {
+        *exp = e;
+    }
+    m
+}
+unsafe extern "win64" fn wcsrchr(s: *const u16, c: u16) -> *const u16 {
+    let n = wlen(s);
+    for i in (0..=n).rev() {
+        if *s.add(i) == c {
+            return s.add(i);
+        }
+    }
+    std::ptr::null()
+}
+unsafe extern "win64" fn wcsncmp(a: *const u16, b: *const u16, n: usize) -> i32 {
+    for i in 0..n {
+        let (x, y) = (*a.add(i), *b.add(i));
+        if x != y {
+            return x as i32 - y as i32;
+        }
+        if x == 0 {
+            break;
+        }
+    }
+    0
+}
+unsafe extern "win64" fn _dup2(from: i32, to: i32) -> i32 {
+    extern "C" {
+        fn dup2(a: i32, b: i32) -> i32;
+    }
+    if dup2(from, to) < 0 {
+        sync_errno();
+        -1
+    } else {
+        0
+    }
+}
+/// The last operating-system error code (per thread).
+extern "win64" fn __doserrno() -> *mut u32 {
+    thread_local! {
+        static DOSERRNO: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+    DOSERRNO.with(|d| d.as_ptr())
+}
+/// Byte-range locks aren't enforced: a title's files are its own.
+extern "win64" fn _locking(_fd: i32, _mode: i32, _n: i32) -> i32 {
+    0
+}
+extern "win64" fn _wsystem(cmd: *const u16) -> i32 {
+    if cmd.is_null() {
+        return 0;
+    }
+    set_errno(2);
+    -1
+}
+unsafe extern "win64" fn _wgetcwd(buf: *mut u16, size: i32) -> *mut u16 {
+    let Ok(cwd) = std::env::current_dir() else {
+        set_errno(2);
+        return std::ptr::null_mut();
+    };
+    let w: Vec<u16> = cwd
+        .display()
+        .to_string()
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let (dst, cap) = if buf.is_null() {
+        let cap = w.len().max(size.max(0) as usize);
+        (libc::malloc(cap * 2) as *mut u16, cap)
+    } else {
+        (buf, size.max(0) as usize)
+    };
+    if dst.is_null() || cap < w.len() {
+        set_errno(34); // ERANGE
+        return std::ptr::null_mut();
+    }
+    std::ptr::copy_nonoverlapping(w.as_ptr(), dst, w.len());
+    dst
+}
+unsafe extern "win64" fn _wchdir(path: *const u16) -> i32 {
+    errno_of(libc::chdir(wide(path).as_ptr()))
+}
+
 /// Streams lock themselves on every call already.
 extern "win64" fn _lock_file(_fp: usize) {}
 extern "win64" fn _unlock_file(_fp: usize) {}
@@ -970,6 +1235,11 @@ unsafe extern "win64" fn _putenv(s: *const c_char) -> i32 {
         map.insert(name.to_ascii_uppercase(), CString::new(value).unwrap_or_default());
     }
     0
+}
+
+/// A variable's value as text (for ExpandEnvironmentStrings).
+pub fn getenv_value(name: &str) -> Option<String> {
+    getenv(name).map(|p| unsafe { std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned() })
 }
 
 /// A variable set with `_putenv` (names are case-insensitive). The pointer
