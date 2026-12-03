@@ -923,10 +923,23 @@ unsafe extern "win64" fn _dup2(from: i32, to: i32) -> i32 {
     extern "C" {
         fn dup2(a: i32, b: i32) -> i32;
     }
-    // dup2 closes `to` first: so does the handle it owned.
+    if from == to {
+        // A no-op on an open descriptor: nothing is closed, so `to` keeps
+        // its handle.
+        if dup2(from, to) < 0 {
+            sync_errno();
+            return -1;
+        }
+        return 0;
+    }
+    // dup2 closes `to` first, and the handle it owned closes with it.
+    // Untracked before the call so the number can't be re-registered by
+    // another thread in between; given back if the call fails (`to` is
+    // then still open).
     let owned = super::osf_take(to);
     if dup2(from, to) < 0 {
         sync_errno();
+        super::osf_restore(to, owned);
         -1
     } else {
         super::osf_close(owned);
@@ -1315,6 +1328,11 @@ mod tests {
             let fd = open(h, 0);
             assert!(fd > 2);
             assert_eq!(get(fd) as usize, h); // the handle stays usable
+                                             // dup2 onto itself and a failed dup2 leave it owned.
+            assert_eq!(_dup2(fd, fd), 0);
+            assert_eq!(_dup2(-1, fd), -1);
+            assert_eq!(get(fd) as usize, h);
+            assert!(crate::files::raw_fd(h).is_some());
             assert_eq!(_close(fd), 0);
             assert!(crate::files::raw_fd(h).is_none()); // and closes with the descriptor
         }
