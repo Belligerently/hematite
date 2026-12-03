@@ -5,7 +5,7 @@ name: Release
 # docs/releases/<version>.md, plus the commit, toolchain and checksum.
 # See DEVELOPER.md, "Versioning and releases".
 #
-# Other workflows can call it with an existing tag (see scheduled-release.yml):
+# Other workflows can call it with an existing tag (see daily-release.yml):
 # tags pushed with the workflow token don't trigger `push` workflows.
 on:
   push:

@@ -279,49 +279,62 @@ cargo test
 
 ## Versioning and releases
 
-Hematite uses **date versions**, `YYYY.MM.N`:
+Hematite's versions are **release dates**, `YYYY.M.D` in New York time:
+`2026.12.3` is the release of December 3rd, 2026. Months and days have no
+leading zero, because Cargo versions don't allow one. Releases come at most
+once a day, so the date is enough.
 
-- `YYYY.MM` is the year and month of the release. `N` counts releases within
-  that month, starting at 1: `2026.12.1`, `2026.12.2`, then `2027.1.1`.
-  Months have no leading zero, because Cargo versions don't allow one.
 - The version lives once, in the workspace `Cargo.toml`
-  (`[workspace.package] version`). Every crate inherits it.
+  (`[workspace.package] version`). Every crate inherits it. Between
+  releases, `main` carries the next day's date.
 - Builds stamp their full version at compile time:
 
   | Build | Version shown |
   |---|---|
-  | Release (HEAD tagged `v<version>`, clean tree, or `HEMATITE_RELEASE=1`) | `2026.12.1` |
-  | Any other build | `2026.12.2-dev+45f2ecf` |
-  | With uncommitted changes | `2026.12.2-dev+45f2ecf.dirty` |
+  | Release (HEAD tagged `v<version>`, clean tree, or `HEMATITE_RELEASE=1`) | `2026.12.3` |
+  | Any other build | `2026.12.4-dev+45f2ecf` |
+  | With uncommitted changes | `2026.12.4-dev+45f2ecf.dirty` |
 
   `hematite --version`, the app sidebar and the first line of every console
   run show it.
 
-**Cutting a release:**
+**Daily releases.** `.github/workflows/daily-release.yml` runs every day at
+08:00 New York time (it's scheduled at both 12:00 and 13:00 UTC and each run
+checks which one is 08:00 under daylight-saving rules). Its decisions live in
+`build-support/daily-release.sh`, which can be tried locally
+(`build-support/daily-release.sh plan`; `HEMATITE_TODAY=2026-12-31` pretends
+it's another day). It:
 
-1. Make sure `main` is green and `Cargo.toml` has the version you want to
-   release (for example `2026.12.1`). Write the release notes in
-   `docs/releases/<version>.md`: what the release can do, what's new and the
-   known limits. The release fails without this file.
-2. Tag that commit and push the tag:
-   ```sh
-   git tag -a v2026.12.1 -m "Hematite 2026.12.1"
-   git push origin v2026.12.1
-   ```
-   The release workflow (`.github/workflows/release.yml`):
-   - checks the tag matches `Cargo.toml`;
-   - runs the tests and builds stripped binaries;
-   - publishes a GitHub release with an x86-64 Linux tarball and its SHA-256.
+1. skips the day if `main` has nothing new since the last `v*` tag (its own
+   "Start … development" commits don't count) or CI hasn't passed on `main`'s
+   latest commit;
+2. sets the version to today's date (`Cargo.toml`, `Cargo.lock`, and the
+   notes file if one was started under another date), finishes
+   `docs/releases/<version>.md` (drops an "(in progress)" mark, or writes the
+   notes from the commit list when there's no file), commits "Release
+   <version>" and tags `v<version>`;
+3. runs the release workflow on that tag;
+4. moves `main` to tomorrow's date ("Start <date> development").
 
-   The notes file gets a build table appended: commit, build date, glibc
-   baseline, Rust toolchain and checksum.
+Write `docs/releases/<next date>.md` as you go for notes better than a
+commit list; a file under an earlier date is renamed to the release's date.
+Run the workflow by hand (with *dry run*, the default) to see what it would
+do.
 
-   The app's updater (`crates/hematite-gui/src/update.rs`) reads this
-   release from the GitHub API: it shows the notes up to `## Build`, downloads
-   `hematite-<version>-linux-<arch>.tar.gz`, checks it against the `.sha256`
-   file and renames the files in the archive's top folder over the installed
-   ones. Keep those asset names and the archive layout, or older versions
-   can't update.
+**The release workflow** (`.github/workflows/release.yml`, also run by
+pushing a `v*` tag by hand):
+- checks the tag matches `Cargo.toml` and that the notes file exists;
+- runs the tests and builds stripped binaries;
+- publishes a GitHub release with an x86-64 Linux tarball (including vkd3d's
+  DLLs in `dlls/`) and its SHA-256, the notes plus a build table: commit,
+  build date, glibc baseline, Rust toolchain and checksum.
+
+The app's updater (`crates/hematite-gui/src/update.rs`) reads this
+release from the GitHub API: it shows the notes up to `## Build`, downloads
+`hematite-<version>-linux-<arch>.tar.gz`, checks it against the `.sha256`
+file and renames the archive's files (`dlls/` included) over the installed
+ones. Keep those asset names and the archive layout, or older versions
+can't update.
 
 **CI builds.** After lint and tests pass on a push to `main`, CI's `publish`
 job builds with `HEMATITE_PREBUILT=1` and replaces the files on the rolling
@@ -332,9 +345,6 @@ commits. The app's *Update from → CI builds* setting installs from there and
 treats any other commit as newer, unless it's for an older version than the
 running build. `HEMATITE_PREBUILT=1` marks a dev build as one the app may
 replace; builds from source are updated with git instead.
-3. Bump `Cargo.toml` to the **next** version (`2026.12.2`, or `2027.1.1` in a
-   new month) and commit, so later builds read `2026.12.2-dev+…` rather than
-   looking older than the release.
 
 ## Platform notes
 

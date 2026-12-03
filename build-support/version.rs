@@ -2,7 +2,7 @@
 // Shared build script: stamps HEMATITE_VERSION into the binary.
 // Included with `include!` from each binary crate's build.rs.
 //
-// Versions are dates, YYYY.MM.N (see DEVELOPER.md, "Versioning and releases"):
+// Versions are release dates, YYYY.M.D (see DEVELOPER.md, "Versioning and releases"):
 //   2026.12.1                    a release build (HEAD is tagged v2026.12.1,
 //                                no local changes, or HEMATITE_RELEASE=1)
 //   2026.12.2-dev+45f2ecf        any other build of the next release

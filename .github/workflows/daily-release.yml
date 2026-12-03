@@ -1,0 +1,128 @@
+name: Daily release
+
+# Every day at 08:00 New York time, release main if it changed since the last
+# release and CI passed on it. Versions are the date (YYYY.M.D, e.g.
+# 2026.12.3 on December 3rd). See build-support/daily-release.sh and
+# DEVELOPER.md, "Versioning and releases". Steps:
+#   1. plan: skip if nothing is new or CI hasn't passed; set the version to
+#      today's date and finish the notes (docs/releases/<version>.md, written
+#      from the commit list if there are none); commit, tag v<version>;
+#   2. run release.yml on the tag;
+#   3. move main to tomorrow's date for dev builds.
+# Run it by hand with "dry run" to see what it would do.
+on:
+  schedule:
+    # 08:00 Eastern is 13:00 UTC in winter (EST) and 12:00 UTC in summer
+    # (EDT): both run, and each checks which one is 08:00 today.
+    - cron: "0 13 * * *"
+    - cron: "0 12 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only show what would happen; don't tag, release or bump
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: daily-release
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: Plan and tag
+    runs-on: ubuntu-24.04
+    outputs:
+      go: ${{ steps.plan.outputs.go }}
+      tag: v${{ steps.plan.outputs.version }}
+      next: ${{ steps.plan.outputs.next }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Plan
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          skip() {
+            echo "$1"
+            echo "go=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          if [ "$EVENT" = "schedule" ]; then
+            # Which UTC run is 08:00 in New York today (a late start still
+            # counts: this goes by the schedule, not the clock).
+            case "$(TZ=America/New_York date +%z)" in
+              -0500) want="0 13 * * *" ;;
+              *) want="0 12 * * *" ;;
+            esac
+            [ "$SCHEDULE" = "$want" ] || skip "The other daylight-saving slot; nothing to do."
+          fi
+          build-support/daily-release.sh plan | tee plan.txt
+          grep -E '^(version|next)=' plan.txt >> "$GITHUB_OUTPUT"
+          grep -q '^go=true$' plan.txt || skip "$(sed -n 's/^reason=//p' plan.txt)"
+          sha=$(git rev-parse HEAD)
+          ci=$(gh run list --workflow ci.yml --commit "$sha" --limit 1 --json status,conclusion \
+            -q '.[0] | .status + "/" + (.conclusion // "")')
+          echo "main is at ${sha:0:7}; CI: ${ci:-no run}"
+          if [ "$ci" != "completed/success" ]; then
+            echo "::warning::CI hasn't passed on main's latest commit (${ci:-no run}); no release today"
+            skip "Skipping."
+          fi
+          if [ "$DRY_RUN" = "true" ]; then
+            skip "Dry run: would release ${sha:0:7} as $(sed -n 's/^version=//p' plan.txt)."
+          fi
+          echo "go=true" >> "$GITHUB_OUTPUT"
+      - name: Prepare, commit and tag
+        if: steps.plan.outputs.go == 'true'
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          build-support/daily-release.sh prepare
+          if ! git diff --quiet HEAD || [ -n "$(git status --porcelain)" ]; then
+            git add -A
+            git commit -m "Release $VERSION"
+            git push origin HEAD:main
+          fi
+          git tag "v$VERSION"
+          git push origin "v$VERSION"
+
+  release:
+    name: Release
+    needs: tag
+    if: needs.tag.outputs.go == 'true'
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
+    permissions:
+      contents: write
+
+  bump:
+    name: Move main to tomorrow's date
+    needs: [tag, release]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - name: Bump Cargo.toml and Cargo.lock
+        env:
+          NEXT: ${{ needs.tag.outputs.next }}
+        run: |
+          sed -i "0,/^version = \".*\"/s//version = \"$NEXT\"/" Cargo.toml
+          sed -i "/^name = \"hematite[a-z-]*\"$/{n;s/^version = \".*\"$/version = \"$NEXT\"/}" Cargo.lock
+          grep -m1 '^version = ' Cargo.toml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Start $NEXT development"
+          git push origin HEAD:main
