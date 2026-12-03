@@ -713,19 +713,20 @@ unsafe extern "win64" fn _ftime64(out: *mut u8) {
     out.add(12).cast::<i16>().write_unaligned(0);
 }
 /// A fresh temporary file name, in `buf` or a static buffer. msvcrt's
-/// `L_tmpnam` is 14, so names are `\tmp\h` plus 7 base-36 digits: 13
-/// characters and the NUL (`\tmp` is the host's /tmp).
+/// `L_tmpnam` is 14, so names are `C:\tmp\h` plus 5 base-36 digits: 13
+/// characters and the NUL (`C:\tmp` is the host's /tmp, whatever the
+/// current drive).
 unsafe extern "win64" fn tmpnam(buf: *mut c_char) -> *mut c_char {
     static mut STATIC: [u8; 14] = [0; 14];
     static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let mut v = ((std::process::id() as u64) << 16 | (n & 0xffff)) % 36u64.pow(7);
-    let mut digits = [b'0'; 7];
+    let mut v = ((std::process::id() as u64) << 12 | (n & 0xfff)) % 36u64.pow(5);
+    let mut digits = [b'0'; 5];
     for d in digits.iter_mut().rev() {
         *d = b"0123456789abcdefghijklmnopqrstuvwxyz"[(v % 36) as usize];
         v /= 36;
     }
-    let mut name = br"\tmp\h".to_vec();
+    let mut name = br"C:\tmp\h".to_vec();
     name.extend_from_slice(&digits);
     name.push(0);
     let dst = if buf.is_null() {
@@ -796,10 +797,9 @@ unsafe extern "win64" fn _wgetenv(name: *const u16) -> *const u16 {
         static WIDE: std::cell::RefCell<HashMap<String, Vec<u16>>> = std::cell::RefCell::new(HashMap::new());
     }
     let name = stdio::wstr(name);
-    let Some(p) = getenv(&name) else {
+    let Some(value) = getenv_value(&name) else {
         return std::ptr::null();
     };
-    let value = std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned();
     WIDE.with(|w| {
         let mut w = w.borrow_mut();
         let v = w.entry(name).or_default();
@@ -1227,6 +1227,9 @@ unsafe extern "win64" fn _putenv(s: *const c_char) -> i32 {
         set_errno(22);
         return -1;
     };
+    // As with MSVC's CRT, _putenv also sets the process environment
+    // (SetEnvironmentVariable's).
+    crate::process::env_set(name, (!value.is_empty()).then(|| value.to_string()));
     let mut g = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let map = g.get_or_insert_with(HashMap::new);
     if value.is_empty() {
@@ -1237,9 +1240,13 @@ unsafe extern "win64" fn _putenv(s: *const c_char) -> i32 {
     0
 }
 
-/// A variable's value as text (for ExpandEnvironmentStrings).
+/// A copy of a variable's value, made while the environment is locked (so
+/// a concurrent `_putenv` can't free it mid-copy).
 pub fn getenv_value(name: &str) -> Option<String> {
-    getenv(name).map(|p| unsafe { std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned() })
+    let g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    g.as_ref()?
+        .get(&name.to_ascii_uppercase())
+        .map(|v| v.to_string_lossy().into_owned())
 }
 
 /// A variable set with `_putenv` (names are case-insensitive). The pointer
@@ -1260,7 +1267,7 @@ mod tests {
         let len = buf.iter().position(|&b| b == 0).unwrap();
         assert!(len < 14, "{len}");
         assert_eq!(&buf[14..], &[0x55, 0x55]);
-        assert!(buf.starts_with(br"\tmp\h"));
+        assert!(buf.starts_with(br"C:\tmp\h"));
     }
 
     #[test]

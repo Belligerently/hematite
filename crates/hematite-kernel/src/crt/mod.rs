@@ -9,7 +9,6 @@
 
 pub mod format;
 mod posix;
-pub(crate) use posix::getenv_value;
 mod scanf;
 pub mod stdio;
 mod time;
@@ -1068,13 +1067,14 @@ unsafe extern "win64" fn _scprintf_impl(a: *const u64) -> i32 {
     let fmt = args.next_slot() as *const c_char;
     format::format(fmt, &mut args).len() as i32
 }
-/// USER32's `wsprintfA(buf, fmt, ...)`: at most 1024 characters.
+/// USER32's `wsprintfA(buf, fmt, ...)`: the buffer is at most 1024 bytes,
+/// so at most 1023 characters and the NUL.
 unsafe extern "win64" fn wsprintf_impl(a: *const u64) -> i32 {
     let mut args = Args::new(a);
     let buf = args.next_slot() as *mut u8;
     let fmt = args.next_slot() as *const c_char;
     let out = format::format(fmt, &mut args);
-    let n = out.len().min(1024);
+    let n = out.len().min(1023);
     std::ptr::copy_nonoverlapping(out.as_ptr(), buf, n);
     *buf.add(n) = 0;
     n as i32

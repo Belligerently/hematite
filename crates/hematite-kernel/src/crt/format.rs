@@ -215,7 +215,14 @@ pub unsafe fn format(fmt: *const c_char, args: &mut Args) -> Vec<u8> {
             b's' | b'S' => {
                 let ptr = args.next_slot() as usize;
                 // %s is narrow unless `l`/`w`; %S is the opposite (MSVC).
-                let wide = (conv == b's') == (len == Len::L);
+                // MSVC (printf and wsprintf alike): an h size is narrow and
+                // an l size wide whatever the letter's case; with no size,
+                // %s is narrow and %S wide.
+                let wide = match len {
+                    Len::L => true,
+                    Len::H => false,
+                    _ => conv == b'S',
+                };
                 let mut s = if ptr == 0 {
                     b"(null)".to_vec()
                 } else if wide {
@@ -429,6 +436,17 @@ mod tests {
         let c = CString::new(f).unwrap();
         let mut a = unsafe { Args::new(args.as_ptr()) };
         String::from_utf8(unsafe { format(c.as_ptr(), &mut a) }).unwrap()
+    }
+
+    #[test]
+    fn string_sizes() {
+        // An h size is narrow and an l size wide, for %s and %S alike.
+        let narrow = CString::new("ab").unwrap();
+        let wide: Vec<u16> = "cd\0".encode_utf16().collect();
+        let (n, w) = (narrow.as_ptr() as u64, wide.as_ptr() as u64);
+        assert_eq!(fmt("%s|%S", &[n, w]), "ab|cd");
+        assert_eq!(fmt("%hS|%lS", &[n, w]), "ab|cd");
+        assert_eq!(fmt("%hs|%ls", &[n, w]), "ab|cd");
     }
 
     #[test]
