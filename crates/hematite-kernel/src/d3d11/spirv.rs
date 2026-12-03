@@ -186,9 +186,15 @@ mod sc {
     pub const PRIVATE: u32 = 6;
 }
 
+/// The device has shaderDrawParameters (BaseInstance in shaders); set when
+/// the Vulkan device is created.
+pub(crate) static DRAW_PARAMETERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 struct Module {
     bound: u32,
     caps: Vec<u32>,
+    /// OpExtension names (SPIR-V 1.0 needs one for draw parameters).
+    exts: Vec<&'static str>,
     annotations: Vec<u32>,
     globals: Vec<u32>,
     body: Vec<u32>,
@@ -407,6 +413,7 @@ pub(crate) fn translate(sh: &Shader) -> Result<Compiled, String> {
     let mut m = Module {
         bound: 0,
         caps: vec![1], // Shader
+        exts: Vec::new(),
         annotations: Vec::new(),
         globals: Vec::new(),
         body: Vec::new(),
@@ -479,6 +486,9 @@ impl Tx<'_> {
         let mut words = vec![0x0723_0203, 0x0001_0000, 0, 0, 0];
         for &c in &self.m.caps {
             emit(&mut words, o::CAPABILITY, &[c]);
+        }
+        for e in &self.m.exts {
+            emit(&mut words, 10, &str_words(e)); // OpExtension
         }
         let mut import = vec![self.glsl];
         import.extend(str_words("GLSL.std.450"));
@@ -831,7 +841,19 @@ impl Tx<'_> {
                     if pixel {
                         self.m.decorate(var, &[14]); // Flat
                     }
-                    let x = self.m.op(o::LOAD, i, &[var]);
+                    let mut x = self.m.op(o::LOAD, i, &[var]);
+                    if b == 43 && DRAW_PARAMETERS.load(std::sync::atomic::Ordering::Relaxed) {
+                        // SV_InstanceID counts from 0; Vulkan's InstanceIndex
+                        // includes the draw's first instance (BaseInstance).
+                        self.m.cap(4427); // DrawParameters
+                        if !self.m.exts.contains(&"SPV_KHR_shader_draw_parameters") {
+                            self.m.exts.push("SPV_KHR_shader_draw_parameters");
+                        }
+                        let bvar = self.m.var(p, sc::INPUT);
+                        self.m.decorate(bvar, &[11, 4425]); // BaseInstance
+                        let base = self.m.op(o::LOAD, i, &[bvar]);
+                        x = self.m.op(130, i, &[x, base]); // OpISub
+                    }
                     let z = self.m.ci(0);
                     let v4i = self.m.vec4(Kind::I);
                     let v = self.m.op(o::COMPOSITE_CONSTRUCT, v4i, &[x, z, z, z]);
@@ -2020,6 +2042,21 @@ mod translate_tests {
         c.spirv.truncate(n - 3); // cut the function's end off
         let err = tests::validate(&c.spirv);
         assert!(err.is_err() || !tests::available(), "{err:?}");
+    }
+
+    #[test]
+    fn instance_id_and_load_offsets() {
+        DRAW_PARAMETERS.store(true, std::sync::atomic::Ordering::Relaxed);
+        let vs = check("inst_vs", include_bytes!("testdata/inst_vs.dxbc"), Stage::Vertex);
+        // OpDecorate <id> BuiltIn BaseInstance, and the extension it needs.
+        let w = &vs.spirv;
+        assert!(w
+            .windows(4)
+            .any(|x| x[0] == (4 << 16 | 71) && x[2] == 11 && x[3] == 4425));
+        let ext = str_words("SPV_KHR_shader_draw_parameters");
+        assert!(w.windows(ext.len()).any(|x| x == ext.as_slice()));
+        // Load(int3, int2(1, -1)) and SV_Position.w: valid with ConstOffset.
+        check("inst_ps", include_bytes!("testdata/inst_ps.dxbc"), Stage::Pixel);
     }
 
     #[test]

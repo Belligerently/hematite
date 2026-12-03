@@ -767,7 +767,11 @@ struct PipelineKey {
 }
 
 struct Layout {
-    _set: vk::DescriptorSetLayout,
+    set: vk::DescriptorSetLayout,
+    /// The set is pushed (VK_KHR_push_descriptor); otherwise each draw
+    /// allocates one, when the shaders use more resources than a push set
+    /// may hold.
+    push: bool,
     layout: vk::PipelineLayout,
     /// (binding, kind, slot, stage index, texture dimension)
     bindings: Vec<(u32, BindKind, u32, usize, u32)>,
@@ -941,11 +945,16 @@ unsafe fn pipeline_layout(
             );
         }
     }
+    let push = vk_bindings.len() as u32 <= g.max_push_descriptors;
     let set = g
         .device
         .create_descriptor_set_layout(
             &vk::DescriptorSetLayoutCreateInfo::default()
-                .flags(vk::DescriptorSetLayoutCreateFlags::PUSH_DESCRIPTOR_KHR)
+                .flags(if push {
+                    vk::DescriptorSetLayoutCreateFlags::PUSH_DESCRIPTOR_KHR
+                } else {
+                    vk::DescriptorSetLayoutCreateFlags::empty()
+                })
                 .bindings(&vk_bindings),
             None,
         )
@@ -956,7 +965,8 @@ unsafe fn pipeline_layout(
         .create_pipeline_layout(&vk::PipelineLayoutCreateInfo::default().set_layouts(&sets), None)
         .map_err(|e| format!("vkCreatePipelineLayout: {e}"))?;
     let l = Arc::new(Layout {
-        _set: set,
+        set,
+        push,
         layout,
         bindings,
     });
@@ -1512,6 +1522,47 @@ unsafe fn draw_common(this: u64, call: DrawCall) {
     let stencil_ref = st.stencil_ref;
     drop(st);
 
+    // Over the push-descriptor limit: a set from a pool made for this draw,
+    // freed once the recording has run.
+    let pooled = if !layout.push && !writes.is_empty() {
+        let count = |t: vk::DescriptorType| writes.iter().filter(|w| w.descriptor_type == t).count() as u32;
+        let sizes: Vec<vk::DescriptorPoolSize> = [
+            vk::DescriptorType::UNIFORM_BUFFER,
+            vk::DescriptorType::SAMPLED_IMAGE,
+            vk::DescriptorType::SAMPLER,
+        ]
+        .into_iter()
+        .filter(|&t| count(t) > 0)
+        .map(|t| vk::DescriptorPoolSize {
+            ty: t,
+            descriptor_count: count(t),
+        })
+        .collect();
+        let Ok(pool) = g.device.create_descriptor_pool(
+            &vk::DescriptorPoolCreateInfo::default().max_sets(1).pool_sizes(&sizes),
+            None,
+        ) else {
+            crate::com::note_once("D3D11: vkCreateDescriptorPool failed; draws are skipped".into());
+            return;
+        };
+        let layouts = [layout.set];
+        let Ok(sets) = g.device.allocate_descriptor_sets(
+            &vk::DescriptorSetAllocateInfo::default()
+                .descriptor_pool(pool)
+                .set_layouts(&layouts),
+        ) else {
+            g.device.destroy_descriptor_pool(pool, None);
+            crate::com::note_once("D3D11: vkAllocateDescriptorSets failed; draws are skipped".into());
+            return;
+        };
+        let set = sets[0];
+        let writes: Vec<_> = writes.iter().map(|w| w.dst_set(set)).collect();
+        g.device.update_descriptor_sets(&writes, &[]);
+        Some((pool, set))
+    } else {
+        None
+    };
+
     g.inside(&pass, |cb| {
         let d = &g.device;
         d.cmd_bind_pipeline(cb, vk::PipelineBindPoint::GRAPHICS, pipeline);
@@ -1549,7 +1600,9 @@ unsafe fn draw_common(this: u64, call: DrawCall) {
             f32::from_bits(raster[4]),
             f32::from_bits(raster[5]),
         );
-        if !writes.is_empty() {
+        if let Some((_, set)) = pooled {
+            d.cmd_bind_descriptor_sets(cb, vk::PipelineBindPoint::GRAPHICS, layout.layout, 0, &[set], &[]);
+        } else if !writes.is_empty() {
             g.push
                 .cmd_push_descriptor_set(cb, vk::PipelineBindPoint::GRAPHICS, layout.layout, 0, &writes);
         }
@@ -1576,6 +1629,9 @@ unsafe fn draw_common(this: u64, call: DrawCall) {
             }
         }
     });
+    if let Some((pool, _)) = pooled {
+        g.retire(crate::vk::Retired::Pool(pool)); // freed after the recording runs
+    }
 }
 
 unsafe extern "win64" fn draw(this: u64, count: u32, start: u32) {
