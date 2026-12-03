@@ -311,14 +311,19 @@ it's another day). It:
    notes file if one was started under another date), finishes
    `docs/releases/<version>.md` (drops an "(in progress)" mark, or writes the
    notes from the commit list when there's no file), commits "Release
-   <version>" and tags `v<version>`;
-3. runs the release workflow on that tag;
-4. moves `main` to tomorrow's date ("Start <date> development").
+   <version>" and prepares the next development version ("Start <date>
+   development");
+3. pushes those commits to a temporary branch and waits for `codecov/patch`
+   on the exact commit that will become `main`;
+4. advances `main` and creates `v<version>` in one push, then runs the release
+   workflow on that tag. If coverage fails or `main` moves during the check,
+   the workflow leaves the release tag and `main` alone.
 
 Write `docs/releases/<next date>.md` as you go for notes better than a
 commit list; a file under an earlier date is renamed to the release's date.
-Run the workflow by hand (with *dry run*, the default) to see what it would
-do.
+Run the workflow by hand (with *dry run*, the default) to preview the release
+plan. If publishing fails after the tag is created, rerun the failed jobs to
+retry publishing that tag.
 
 **The release workflow** (`.github/workflows/release.yml`, also run by
 pushing a `v*` tag by hand):

@@ -6,6 +6,7 @@
 #
 #   build-support/daily-release.sh plan     print go/version/next/reason
 #   build-support/daily-release.sh prepare  make the tree ready to tag
+#   build-support/daily-release.sh bump     set the next development version
 #
 # Versions are the release date, YYYY.M.D in New York time (2026.12.3 is
 # December 3rd), so each daily release has a new one, and the year and
@@ -42,14 +43,16 @@ plan() {
   echo "prev=$prev"
 }
 
+set_version() {
+  sed -i "0,/^version = \".*\"/s//version = \"$1\"/" Cargo.toml
+  sed -i "/^name = \"hematite[a-z-]*\"$/{n;s/^version = \".*\"$/version = \"$1\"/}" Cargo.lock
+}
+
 prepare() {
   notes="docs/releases/$version.md"
   if [ "$version" != "$current" ]; then
-    # Main was at another date (a skipped day): today's date, and carry
-    # the notes written so far.
-    sed -i "0,/^version = \"$current\"/s//version = \"$version\"/" Cargo.toml
-    # The workspace crates' entries, whatever they say now.
-    sed -i "/^name = \"hematite[a-z-]*\"$/{n;s/^version = \".*\"$/version = \"$version\"/}" Cargo.lock
+    # Carry any notes forward from the previously planned release date.
+    set_version "$version"
     if [ -f "docs/releases/$current.md" ] && [ ! -f "$notes" ]; then
       git mv "docs/releases/$current.md" "$notes"
       sed -i "s/$current/$version/g" "$notes"
@@ -74,5 +77,6 @@ prepare() {
 case "${1:-}" in
   plan) plan ;;
   prepare) prepare ;;
-  *) echo "usage: daily-release.sh plan|prepare" >&2; exit 2 ;;
+  bump) set_version "$next" ;;
+  *) echo "usage: daily-release.sh plan|prepare|bump" >&2; exit 2 ;;
 esac

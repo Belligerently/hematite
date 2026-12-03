@@ -3,12 +3,8 @@ name: Daily release
 # Every day at 07:47 New York time, release main if it changed since the last
 # release and CI passed on it. Versions are the date (YYYY.M.D, e.g.
 # 2026.12.3 on December 3rd). See build-support/daily-release.sh and
-# DEVELOPER.md, "Versioning and releases". Steps:
-#   1. plan: skip if nothing is new or CI hasn't passed; set the version to
-#      today's date and finish the notes (docs/releases/<version>.md, written
-#      from the commit list if there are none); commit, tag v<version>;
-#   2. run release.yml on the tag;
-#   3. move main to tomorrow's date for dev builds.
+# DEVELOPER.md, "Versioning and releases". Prepare both version commits on a
+# staging branch, wait for Codecov, then push main and the release tag together.
 # Run it by hand with "dry run" to see what it would do.
 on:
   schedule:
@@ -21,22 +17,28 @@ on:
         type: boolean
         default: true
 
-permissions:
-  contents: write
-  actions: read
+permissions: {}
 
 concurrency:
   group: daily-release
   cancel-in-progress: false
 
 jobs:
-  tag:
-    name: Plan and tag
+  promote:
+    name: Check and promote release commits
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: write
+      actions: write
+      checks: read
+      statuses: read
     outputs:
-      go: ${{ steps.plan.outputs.go }}
-      tag: v${{ steps.plan.outputs.version }}
-      next: ${{ steps.plan.outputs.next }}
+      tag: ${{ steps.promote.outputs.tag }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -53,8 +55,8 @@ jobs:
             echo "go=false" >> "$GITHUB_OUTPUT"
             exit 0
           }
-          build-support/daily-release.sh plan | tee plan.txt
-          grep -E '^(version|next)=' plan.txt >> "$GITHUB_OUTPUT"
+          day=$(TZ=America/New_York date +%F)
+          HEMATITE_TODAY="$day" build-support/daily-release.sh plan | tee plan.txt
           grep -q '^go=true$' plan.txt || skip "$(sed -n 's/^reason=//p' plan.txt)"
           sha=$(git rev-parse HEAD)
           ci=$(gh run list --workflow ci.yml --commit "$sha" --limit 1 --json status,conclusion \
@@ -67,49 +69,79 @@ jobs:
           if [ "$DRY_RUN" = "true" ]; then
             skip "Dry run: would release ${sha:0:7} as $(sed -n 's/^version=//p' plan.txt)."
           fi
+          echo "day=$day" >> "$GITHUB_OUTPUT"
+          sed -n 's/^version=/version=/p' plan.txt >> "$GITHUB_OUTPUT"
           echo "go=true" >> "$GITHUB_OUTPUT"
-      - name: Prepare, commit and tag
+      - name: Stage, check and promote the release
+        id: promote
         if: steps.plan.outputs.go == 'true'
         env:
+          GH_TOKEN: ${{ github.token }}
+          HEMATITE_TODAY: ${{ steps.plan.outputs.day }}
           VERSION: ${{ steps.plan.outputs.version }}
         run: |
+          base=$(git rev-parse HEAD)
+          branch="release-staging/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          stage="refs/heads/$branch"
+          tag="v$VERSION"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           build-support/daily-release.sh prepare
           if ! git diff --quiet HEAD || [ -n "$(git status --porcelain)" ]; then
             git add -A
             git commit -m "Release $VERSION"
-            git push origin HEAD:main
           fi
-          git tag "v$VERSION"
-          git push origin "v$VERSION"
+          release_commit=$(git rev-parse HEAD)
+          build-support/daily-release.sh bump
+          next=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          git commit -am "Start $next development"
+          candidate=$(git rev-parse HEAD)
+
+          git push origin "$candidate:$stage"
+          cleanup() {
+            git push origin ":$stage" || echo "::warning::Could not remove $branch"
+          }
+          trap cleanup EXIT
+          # Pushes made with GITHUB_TOKEN do not trigger coverage automatically.
+          gh workflow run coverage.yml --ref "$branch"
+          for attempt in {1..60}; do
+            checks=$(gh api "repos/$GITHUB_REPOSITORY/commits/$candidate/check-runs?check_name=codecov%2Fpatch" \
+              --jq '[.check_runs[] | select(.app.slug == "codecov")][0].conclusion // ""')
+            status=$(gh api "repos/$GITHUB_REPOSITORY/commits/$candidate/status" \
+              --jq '[.statuses[] | select(.context == "codecov/patch")][0].state // ""')
+            if [ "$checks" = "success" ] || [ "$status" = "success" ]; then
+              break
+            fi
+            if [ -n "$checks" ] || [ "$status" = "failure" ] || [ "$status" = "error" ]; then
+              echo "::error::Codecov patch check did not pass for $candidate"
+              exit 1
+            fi
+            run=$(gh run list --workflow coverage.yml --branch "$branch" --commit "$candidate" \
+              --limit 1 --json conclusion --jq '.[0].conclusion // ""')
+            if [ -n "$run" ] && [ "$run" != "success" ]; then
+              echo "::error::Coverage workflow concluded $run for $candidate"
+              exit 1
+            fi
+            sleep 10
+          done
+          if [ "$checks" != "success" ] && [ "$status" != "success" ]; then
+            echo "::error::Timed out waiting for codecov/patch on $candidate"
+            exit 1
+          fi
+
+          if [ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$base" ]; then
+            echo "::error::main changed while coverage ran. Start a new daily release run."
+            exit 1
+          fi
+          git push --atomic origin "$candidate:refs/heads/main" "$release_commit:refs/tags/$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   release:
     name: Release
-    needs: tag
-    if: needs.tag.outputs.go == 'true'
+    needs: promote
+    if: needs.promote.outputs.tag != ''
     uses: ./.github/workflows/release.yml
     with:
-      tag: ${{ needs.tag.outputs.tag }}
+      tag: ${{ needs.promote.outputs.tag }}
     permissions:
       contents: write
-
-  bump:
-    name: Move main to tomorrow's date
-    needs: [tag, release]
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: main
-      - name: Bump Cargo.toml and Cargo.lock
-        env:
-          NEXT: ${{ needs.tag.outputs.next }}
-        run: |
-          sed -i "0,/^version = \".*\"/s//version = \"$NEXT\"/" Cargo.toml
-          sed -i "/^name = \"hematite[a-z-]*\"$/{n;s/^version = \".*\"$/version = \"$NEXT\"/}" Cargo.lock
-          grep -m1 '^version = ' Cargo.toml
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -am "Start $NEXT development"
-          git push origin HEAD:main
