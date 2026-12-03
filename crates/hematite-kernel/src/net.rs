@@ -356,7 +356,13 @@ unsafe extern "win64" fn accept(s: SOCKET, addr: *mut u8, len: *mut i32) -> SOCK
     const SOCK_CLOEXEC: i32 = 0o2_000_000;
     let mut host = [0u8; 128];
     let mut host_len = 128u32;
-    let r = libc::accept4(fd(s), host.as_mut_ptr().cast(), &mut host_len, SOCK_CLOEXEC);
+    // On Windows an accepted socket inherits the listener's FIONBIO mode.
+    const F_GETFL: i32 = 3;
+    const O_NONBLOCK: i32 = 0o4000;
+    const SOCK_NONBLOCK: i32 = 0o4000;
+    let nonblocking = libc::fcntl(fd(s), F_GETFL) & O_NONBLOCK != 0;
+    let flags = SOCK_CLOEXEC | if nonblocking { SOCK_NONBLOCK } else { 0 };
+    let r = libc::accept4(fd(s), host.as_mut_ptr().cast(), &mut host_len, flags);
     if r < 0 {
         fail();
         return INVALID_SOCKET;
@@ -782,7 +788,12 @@ unsafe extern "win64" fn select(
         return SOCKET_ERROR;
     }
     let mut ready = 0;
-    let mut keep = |set: *mut FdSet, bits: i16| {
+    // POLLERR 0x008, POLLHUP 0x010. As on Windows: a closed or reset
+    // connection is readable; a failed connect is only in the except set,
+    // never writable.
+    const POLLERR: i16 = 0x008;
+    const POLLHUP: i16 = 0x010;
+    let mut keep = |set: *mut FdSet, bits: i16, exclude: i16| {
         if set.is_null() {
             return;
         }
@@ -792,7 +803,7 @@ unsafe extern "win64" fn select(
             let s = (*set).sockets[i];
             let hit = host
                 .iter()
-                .any(|p| p.fd == fd(s) && p.revents & (bits | 0x008 | 0x010) != 0);
+                .any(|p| p.fd == fd(s) && p.revents & bits != 0 && p.revents & exclude == 0);
             if hit {
                 (*set).sockets[out] = s;
                 out += 1;
@@ -801,9 +812,9 @@ unsafe extern "win64" fn select(
         (*set).count = out as u32;
         ready += out as i32;
     };
-    keep(read, POLLIN);
-    keep(write, POLLOUT);
-    keep(except, POLLPRI);
+    keep(read, POLLIN | POLLHUP | POLLERR, 0);
+    keep(write, POLLOUT, POLLERR);
+    keep(except, POLLPRI | POLLERR, 0);
     set_wsa_error(0);
     ready
 }

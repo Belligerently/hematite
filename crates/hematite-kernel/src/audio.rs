@@ -198,6 +198,9 @@ struct Source {
     /// Position in the current buffer, in source frames.
     pos: f64,
     samples_played: u64,
+    /// Source frames consumed, fractional (SamplesPlayed counts source
+    /// samples, not output frames).
+    played: f64,
     /// Events for buffers flushed between passes.
     pending: Vec<Event>,
 }
@@ -269,7 +272,8 @@ unsafe fn mix_source(src: &mut Source, out: &mut [f32], frames: usize, out_rate:
         out[i * OUT_CHANNELS] += l * vol;
         out[i * OUT_CHANNELS + 1] += r * vol;
         src.pos += step;
-        src.samples_played += 1;
+        src.played += step;
+        src.samples_played = src.played as u64;
         i += 1;
     }
     // A buffer whose last sample played this pass ends in this pass.
@@ -439,6 +443,8 @@ unsafe extern "win64" fn v_get_effect_state(_this: u64, _index: u32, enabled: *m
 
 unsafe extern "win64" fn v_set_volume(this: u64, volume: f32, _op: u32) -> i32 {
     *voice(this).volume.lock().unwrap_or_else(|e| e.into_inner()) = volume;
+    // Source voices: the mixer applies the source's own volume.
+    with_source(this, |s| s.volume = volume);
     S_OK
 }
 
@@ -467,6 +473,16 @@ unsafe extern "win64" fn v_get_output_matrix(_this: u64, _dest: u64, src: u32, d
     }
 }
 
+/// Held by the mixer for a whole pass. DestroyVoice takes it before freeing,
+/// so a voice is never freed while a pass is using it.
+static PASS_LOCK: Mutex<()> = Mutex::new(());
+thread_local! {
+    /// On the mixer thread inside a pass (callbacks run there).
+    static IN_PASS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Voices destroyed from a callback, freed when the pass ends.
+    static DEFERRED: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 unsafe extern "win64" fn v_destroy(this: u64) {
     {
         let mut e = engine();
@@ -475,6 +491,12 @@ unsafe extern "win64" fn v_destroy(this: u64) {
             e.master = None;
         }
     }
+    if IN_PASS.with(|p| p.get()) {
+        // From a voice callback: the pass may still use it.
+        DEFERRED.with(|d| d.borrow_mut().push(this));
+        return;
+    }
+    let _pass = PASS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     drop(Box::from_raw(this as *mut Voice));
 }
 
@@ -706,6 +728,7 @@ unsafe extern "win64" fn e_create_source_voice(
             freq_ratio: 1.0,
             pos: 0.0,
             samples_played: 0,
+            played: 0.0,
             pending: Vec::new(),
         }),
     );
@@ -807,6 +830,18 @@ unsafe fn call(callback: u64, slot: usize) -> usize {
 /// One pass: mix every playing source, call the callbacks, return the
 /// samples (interleaved stereo).
 unsafe fn mix_pass(out_rate: u32, frames: usize) -> Vec<f32> {
+    let pass = PASS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    IN_PASS.with(|p| p.set(true));
+    let out = mix_pass_locked(out_rate, frames);
+    IN_PASS.with(|p| p.set(false));
+    drop(pass);
+    for v in DEFERRED.with(|d| std::mem::take(&mut *d.borrow_mut())) {
+        drop(Box::from_raw(v as *mut Voice));
+    }
+    out
+}
+
+unsafe fn mix_pass_locked(out_rate: u32, frames: usize) -> Vec<f32> {
     let (sources, callbacks, master) = {
         let e = engine();
         (e.sources.clone(), e.callbacks.clone(), e.master)
@@ -1013,6 +1048,7 @@ mod tests {
             freq_ratio: 1.0,
             pos: 0.0,
             samples_played: 0,
+            played: 0.0,
             pending: Vec::new(),
         }
     }

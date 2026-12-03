@@ -91,9 +91,9 @@ int main(void) {
     CHECK(cb.pass_start > 0);
 
     IXAudio2SourceVoice_GetState(src, &st, 0);
-    /* 2 x 4410 frames at 44.1 kHz = 9600 frames at 48 kHz (within a frame). */
+    /* SamplesPlayed counts the voice's own samples: 2 x 4410 at 44.1 kHz. */
     CHECK(st.BuffersQueued == 0);
-    CHECK(st.SamplesPlayed >= 9598 && st.SamplesPlayed <= 9602);
+    CHECK(st.SamplesPlayed >= 8818 && st.SamplesPlayed <= 8822);
     printf("samples played: %llu\n", (unsigned long long)st.SamplesPlayed);
 
     IXAudio2SourceVoice_DestroyVoice(src);

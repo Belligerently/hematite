@@ -1971,7 +1971,9 @@ unsafe fn copy_texture(
                 });
             }
             (_, Some(dh), Some(si), _) => {
-                let region = d.region(dsub, d.layout(dsub).0);
+                // Into the staging texture at (DstX, DstY).
+                let at_d = d.texel_offset(dsub, at.0.max(0) as u32, at.1.max(0) as u32);
+                let region = d.region(dsub, at_d);
                 let region = region
                     .image_subresource(layers(s, ssub))
                     .image_offset(vk::Offset3D {
@@ -1990,24 +1992,35 @@ unsafe fn copy_texture(
                 });
             }
             (Some(di), _, _, Some(sh_)) => {
+                // From the staging texture's source box only.
                 let region = s
-                    .region(ssub, s.layout(ssub).0)
+                    .region(ssub, s.texel_offset(ssub, sx, sy))
                     .image_subresource(layers(d, dsub))
-                    .image_offset(vk::Offset3D { x: at.0, y: at.1, z: 0 });
+                    .image_offset(vk::Offset3D { x: at.0, y: at.1, z: 0 })
+                    .image_extent(vk::Extent3D {
+                        width: w,
+                        height: h,
+                        depth: 1,
+                    });
                 g.outside(|cb| {
                     g.device
                         .cmd_copy_buffer_to_image(cb, sh_.buffer, di.image, vk::ImageLayout::GENERAL, &[region])
                 });
             }
             (_, Some(dh), _, Some(sh_)) => {
+                // Staging to staging: the box, row by row.
                 let _ = g.flush();
-                let (doff, _, dsize, _, _) = d.layout(dsub);
-                let (soff, _, ssize, _, _) = s.layout(ssub);
-                std::ptr::copy_nonoverlapping(
-                    (sh_.ptr as *const u8).add(soff as usize),
-                    (dh.ptr as *mut u8).add(doff as usize),
-                    dsize.min(ssize) as usize,
-                );
+                let (_, drow, _, dw, dh_) = d.layout(dsub);
+                let (_, srow, ..) = s.layout(ssub);
+                let (dx, dy) = (at.0.max(0) as u32, at.1.max(0) as u32);
+                let w = w.min(dw.saturating_sub(dx));
+                let h = h.min(dh_.saturating_sub(dy));
+                let bytes = s.fmt.row_bytes(w) as usize;
+                for r in 0..s.fmt.rows(h) {
+                    let so = s.texel_offset(ssub, sx, sy) as usize + (r * srow) as usize;
+                    let do_ = d.texel_offset(dsub, dx, dy) as usize + (r * drow) as usize;
+                    std::ptr::copy_nonoverlapping((sh_.ptr as *const u8).add(so), (dh.ptr as *mut u8).add(do_), bytes);
+                }
             }
             _ => {}
         }

@@ -811,7 +811,17 @@ impl Tx<'_> {
                     let p = self.m.ptr(sc::INPUT, v4f);
                     let var = self.m.var(p, sc::INPUT);
                     self.m.decorate(var, &[11, b]);
-                    self.m.op(o::LOAD, v4f, &[var])
+                    let v = self.m.op(o::LOAD, v4f, &[var]);
+                    if b == 15 {
+                        // Vulkan's FragCoord.w is 1/w; SV_Position.w is w.
+                        let f = self.m.f32();
+                        let c: Vec<u32> = (0..4).map(|k| self.m.op(o::COMPOSITE_EXTRACT, f, &[v, k])).collect();
+                        let one = self.m.cf(1.0);
+                        let w = self.m.op(o::F_DIV, f, &[one, c[3]]);
+                        self.m.op(o::COMPOSITE_CONSTRUCT, v4f, &[c[0], c[1], c[2], w])
+                    } else {
+                        v
+                    }
                 }
                 Some((b, _)) => {
                     let i = self.m.i32();
@@ -1859,8 +1869,23 @@ impl Tx<'_> {
         let mut args = vec![image, coords];
         if tex.dim != 1 {
             let lod = self.m.op(o::COMPOSITE_EXTRACT, it, &[addr, 3]);
-            args.push(2);
+            // Lod (2), plus ConstOffset (8) for ld's immediate texel offset;
+            // operands follow in mask-bit order.
+            let offset = i.offset.filter(|o| *o != [0, 0, 0]).map(|off| {
+                let n = Self::offset_count(tex.dim);
+                let c: Vec<u32> = (0..n as usize).map(|k| self.m.ci(off[k])).collect();
+                if n == 1 {
+                    c[0]
+                } else {
+                    let vt = self.m.vec(it, n);
+                    let mut a = vec![vt];
+                    a.extend(c);
+                    self.m.global(o::CONSTANT_COMPOSITE, &a)
+                }
+            });
+            args.push(if offset.is_some() { 2 | 8 } else { 2 });
             args.push(lod);
+            args.extend(offset);
         }
         let t = self.m.vec4(tex.kind);
         let value = self.m.op(o::IMAGE_FETCH, t, &args);

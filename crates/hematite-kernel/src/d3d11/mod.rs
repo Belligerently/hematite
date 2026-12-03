@@ -335,7 +335,9 @@ pub(crate) fn format(dxgi: u32, depth: bool) -> Option<Fmt> {
         96 => bc(F::BC6H_SFLOAT_BLOCK, 16),
         97 | 98 => bc(F::BC7_UNORM_BLOCK, 16),
         99 => bc(F::BC7_SRGB_BLOCK, 16),
-        115 => plain(F::B4G4R4A4_UNORM_PACK16, 2),
+        // DXGI's B4G4R4A4 has blue in the low bits, alpha in the high ones:
+        // Vulkan's A4R4G4B4 (its B4G4R4A4 is the reverse).
+        115 => plain(F::A4R4G4B4_UNORM_PACK16, 2),
         _ => return None,
     })
 }
@@ -523,6 +525,12 @@ impl TextureRes {
         }
         unreachable!()
     }
+    /// Where texel (x, y) of subresource `sub` sits in host memory (x and y
+    /// are rounded down to whole blocks for compressed formats).
+    pub fn texel_offset(&self, sub: u32, x: u32, y: u32) -> u64 {
+        let (off, row, ..) = self.layout(sub);
+        off + (y / self.fmt.block.1) as u64 * row as u64 + (x / self.fmt.block.0) as u64 * self.fmt.block.2 as u64
+    }
     pub fn total_size(&self) -> u64 {
         let n = self.desc.mips.max(1) * self.desc.array.max(1);
         let (off, _, size, _, _) = self.layout(n - 1);
@@ -704,7 +712,7 @@ class!(device_class, {
                 ("CreateDomainShader", p!(create_unsupported_shader)),
                 ("CreateComputeShader", p!(create_unsupported_shader)),
                 ("CreateBlendState", p!(create_blend_state)),
-                ("CreateBlendState1", p!(create_blend_state)),
+                ("CreateBlendState1", p!(create_blend_state1)),
                 ("CreateDepthStencilState", p!(create_depth_state)),
                 ("CreateRasterizerState", p!(create_raster_state)),
                 ("CreateRasterizerState1", p!(create_raster_state)),
@@ -801,7 +809,7 @@ class!(blend_class, {
         "ID3D11BlendState",
         vec![IID_BLEND],
         &["GetDesc", "GetDesc1"],
-        vec![("GetDesc", p!(blend_get_desc)), ("GetDesc1", p!(blend_get_desc))],
+        vec![("GetDesc", p!(blend_get_desc)), ("GetDesc1", p!(blend_get_desc1))],
     )
 });
 class!(depth_class, {
@@ -1660,6 +1668,47 @@ unsafe extern "win64" fn blend_get_desc(this: u64, out: *mut [u32; 66]) {
     }
 }
 
+/// `D3D11_BLEND_DESC1`: two BOOLs, then per render target 10 dwords
+/// (BlendEnable, LogicOpEnable, the six blend fields, LogicOp, write mask)
+/// against `D3D11_BLEND_DESC`'s 8. Logic ops aren't applied.
+unsafe extern "win64" fn create_blend_state1(this: u64, desc: *const u32, out: *mut u64) -> HRESULT {
+    if desc.is_null() {
+        return E_INVALIDARG;
+    }
+    let mut d1 = [0u32; 82];
+    std::ptr::copy_nonoverlapping(desc, d1.as_mut_ptr(), 82);
+    let mut d = [0u32; 66];
+    d[0] = d1[0];
+    d[1] = d1[1];
+    for rt in 0..8 {
+        let s = &d1[2 + rt * 10..2 + rt * 10 + 10];
+        let o = &mut d[2 + rt * 8..2 + rt * 8 + 8];
+        o[0] = s[0]; // BlendEnable
+        o[1..7].copy_from_slice(&s[2..8]); // Src, Dest, Op, SrcAlpha, DestAlpha, OpAlpha
+        o[7] = s[9]; // RenderTargetWriteMask
+    }
+    create_blend_state(this, d.as_ptr(), out)
+}
+
+unsafe extern "win64" fn blend_get_desc1(this: u64, out: *mut [u32; 82]) {
+    if out.is_null() {
+        return;
+    }
+    let d = unk::data::<Child<[u32; 66]>>(this).inner;
+    let mut d1 = [0u32; 82];
+    d1[0] = d[0];
+    d1[1] = d[1];
+    for rt in 0..8 {
+        let s = &d[2 + rt * 8..2 + rt * 8 + 8];
+        let o = &mut d1[2 + rt * 10..2 + rt * 10 + 10];
+        o[0] = s[0];
+        o[2..8].copy_from_slice(&s[1..7]);
+        o[8] = 4; // D3D11_LOGIC_OP_NOOP
+        o[9] = s[7];
+    }
+    *out = d1;
+}
+
 /// `D3D11_DEPTH_STENCIL_DESC`: 13 dwords (the two masks share one).
 unsafe extern "win64" fn create_depth_state(this: u64, desc: *const [u32; 13], out: *mut u64) -> HRESULT {
     if desc.is_null() {
@@ -1808,12 +1857,16 @@ unsafe extern "win64" fn check_feature_support(this: u64, feature: u32, data: *m
     if data.is_null() {
         return E_INVALIDARG;
     }
+    // FORMAT_SUPPORT's first field is the format asked about: read it
+    // before clearing the rest.
+    let fmt = if size >= 4 { *data } else { 0 };
     std::ptr::write_bytes(data as *mut u8, 0, size as usize);
     match feature {
         0 | 1 | 4..=9 => S_OK,
         2 if size >= 8 => {
             let mut bits = 0;
-            check_format_support(this, *data, &mut bits);
+            check_format_support(this, fmt, &mut bits);
+            *data = fmt;
             *data.add(1) = bits;
             S_OK
         }

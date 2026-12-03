@@ -312,7 +312,16 @@ impl Reader<'_> {
     }
 }
 
-fn signature(chunk: &[u8], wide: bool) -> Result<Vec<SigElem>, String> {
+/// Signature element layouts: ISGN/OSGN (6 dwords), ISG1/OSG1 (stream
+/// index + 6 + min precision = 8 dwords) and OSG5 (stream index + 6).
+#[derive(Clone, Copy)]
+enum SigKind {
+    Plain,
+    One,
+    Five,
+}
+
+fn signature(chunk: &[u8], kind: SigKind) -> Result<Vec<SigElem>, String> {
     let u = |off: usize| -> Result<u32, String> {
         chunk
             .get(off..off + 4)
@@ -321,8 +330,11 @@ fn signature(chunk: &[u8], wide: bool) -> Result<Vec<SigElem>, String> {
     };
     let count = u(0)? as usize;
     let first = u(4)? as usize;
-    let size = if wide { 32 } else { 24 };
-    let skip = if wide { 4 } else { 0 }; // ISG1/OSG1 start with a stream index
+    let (size, skip) = match kind {
+        SigKind::Plain => (24, 0),
+        SigKind::One => (32, 4), // a stream index first
+        SigKind::Five => (28, 4),
+    };
     let mut out = Vec::new();
     for i in 0..count {
         let e = first + i * size + skip;
@@ -368,13 +380,15 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Shader, String> {
         let size = u(off + 4) as usize;
         let data = bytes.get(off + 8..off + 8 + size).ok_or("DXBC chunk is truncated")?;
         if tag == fourcc(b"ISGN") {
-            inputs = signature(data, false)?;
+            inputs = signature(data, SigKind::Plain)?;
         } else if tag == fourcc(b"ISG1") {
-            inputs = signature(data, true)?;
+            inputs = signature(data, SigKind::One)?;
         } else if tag == fourcc(b"OSGN") {
-            outputs = signature(data, false)?;
-        } else if tag == fourcc(b"OSG1") || tag == fourcc(b"OSG5") {
-            outputs = signature(data, true)?;
+            outputs = signature(data, SigKind::Plain)?;
+        } else if tag == fourcc(b"OSG1") {
+            outputs = signature(data, SigKind::One)?;
+        } else if tag == fourcc(b"OSG5") {
+            outputs = signature(data, SigKind::Five)?;
         } else if tag == fourcc(b"SHDR") || tag == fourcc(b"SHEX") {
             program = Some(data.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect());
         }

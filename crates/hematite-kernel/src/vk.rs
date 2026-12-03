@@ -277,10 +277,19 @@ impl Gpu {
             .device
             .create_image(
                 &vk::ImageCreateInfo::default()
-                    .flags(if cube {
-                        vk::ImageCreateFlags::CUBE_COMPATIBLE
-                    } else {
-                        vk::ImageCreateFlags::empty()
+                    .flags({
+                        let mut f = if cube {
+                            vk::ImageCreateFlags::CUBE_COMPATIBLE
+                        } else {
+                            vk::ImageCreateFlags::empty()
+                        };
+                        // Direct3D views may use another format of the same
+                        // size than the texture (sRGB views of UNORM or
+                        // TYPELESS textures, R32_FLOAT of R32_TYPELESS...).
+                        if !is_depth(desc.format) {
+                            f |= vk::ImageCreateFlags::MUTABLE_FORMAT;
+                        }
+                        f
                     })
                     .image_type(if desc.depth > 1 {
                         vk::ImageType::TYPE_3D
@@ -314,6 +323,7 @@ impl Gpu {
             .bind_image_memory(image, memory, 0)
             .map_err(|e| e.to_string())?;
         let img = Image {
+            format: desc.format,
             image,
             memory,
             aspect: desc.aspect,
@@ -672,6 +682,7 @@ impl Gpu {
             swapchain: vk::SwapchainKHR::null(),
             images: Vec::new(),
             format: vk::Format::UNDEFINED,
+            srgb: false,
             extent: vk::Extent2D::default(),
             vsync: true,
             acquired: sem()?,
@@ -688,10 +699,15 @@ impl Gpu {
         let formats = sf
             .get_physical_device_surface_formats(self.physical, s.surface)
             .map_err(|e| e.to_string())?;
+        let preferred: [vk::Format; 2] = if s.srgb {
+            [vk::Format::B8G8R8A8_SRGB, vk::Format::R8G8B8A8_SRGB]
+        } else {
+            [vk::Format::B8G8R8A8_UNORM, vk::Format::R8G8B8A8_UNORM]
+        };
         let format = formats
             .iter()
-            .find(|f| f.format == vk::Format::B8G8R8A8_UNORM)
-            .or_else(|| formats.iter().find(|f| f.format == vk::Format::R8G8B8A8_UNORM))
+            .find(|f| f.format == preferred[0])
+            .or_else(|| formats.iter().find(|f| f.format == preferred[1]))
             .or(formats.first())
             .copied()
             .ok_or("the surface has no formats")?;
@@ -779,6 +795,11 @@ impl Gpu {
     ) -> Result<(), String> {
         let swapchain_fn = self.swapchain_fn.as_ref().ok_or("no VK_KHR_swapchain")?;
         self.flush()?;
+        let srgb = is_srgb(src.format);
+        if s.srgb != srgb {
+            s.srgb = srgb;
+            s.extent = vk::Extent2D::default(); // force a rebuild with the other format
+        }
         if s.swapchain == vk::SwapchainKHR::null() || s.vsync != vsync || (s.extent.width, s.extent.height) != window {
             self.rebuild_swapchain(s, window, vsync)?;
         }
@@ -901,6 +922,9 @@ pub(crate) struct Surface {
     swapchain: vk::SwapchainKHR,
     images: Vec<vk::Image>,
     format: vk::Format,
+    /// The swapchain uses an sRGB format (for sRGB back buffers, so the
+    /// blit doesn't decode them to linear).
+    srgb: bool,
     extent: vk::Extent2D,
     vsync: bool,
     acquired: vk::Semaphore,
@@ -942,6 +966,7 @@ pub(crate) struct ImageDesc {
 
 pub(crate) struct Image {
     pub image: vk::Image,
+    pub format: vk::Format,
     memory: vk::DeviceMemory,
     pub aspect: vk::ImageAspectFlags,
     pub mips: u32,
@@ -999,4 +1024,25 @@ impl Drop for Buffer {
             g.retire(Retired::Buffer(self.buffer, self.memory));
         }
     }
+}
+
+/// Depth/stencil formats (never viewed as another format).
+fn is_depth(f: vk::Format) -> bool {
+    matches!(
+        f,
+        vk::Format::D16_UNORM
+            | vk::Format::D32_SFLOAT
+            | vk::Format::D24_UNORM_S8_UINT
+            | vk::Format::D32_SFLOAT_S8_UINT
+            | vk::Format::X8_D24_UNORM_PACK32
+            | vk::Format::D16_UNORM_S8_UINT
+            | vk::Format::S8_UINT
+    )
+}
+
+fn is_srgb(f: vk::Format) -> bool {
+    matches!(
+        f,
+        vk::Format::B8G8R8A8_SRGB | vk::Format::R8G8B8A8_SRGB | vk::Format::A8B8G8R8_SRGB_PACK32
+    )
 }
