@@ -525,11 +525,22 @@ fn result(r: std::io::Result<()>) -> BOOL {
     }
 }
 
+/// An existing directory fails with ERROR_ALREADY_EXISTS (183), not
+/// ERROR_FILE_EXISTS: callers creating a folder "if needed" check for it.
+fn create_dir(path: &str) -> BOOL {
+    match std::fs::create_dir(host_path(path)) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            set_error(183);
+            FALSE
+        }
+        r => result(r),
+    }
+}
 unsafe extern "win64" fn CreateDirectoryA(p: *const i8, _sa: usize) -> BOOL {
-    result(std::fs::create_dir(host_path(&cstr(p))))
+    create_dir(&cstr(p))
 }
 unsafe extern "win64" fn CreateDirectoryW(p: *const u16, _sa: usize) -> BOOL {
-    result(std::fs::create_dir(host_path(&wstr(p))))
+    create_dir(&wstr(p))
 }
 unsafe extern "win64" fn CreateDirectoryFromAppW(p: *const u16, sa: usize) -> BOOL {
     CreateDirectoryW(p, sa)
