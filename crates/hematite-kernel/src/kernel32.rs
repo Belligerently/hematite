@@ -224,12 +224,26 @@ extern "win64" fn GetProcessHeap() -> Handle {
     PROCESS_HEAP
 }
 
+/// Zero the allocator's slack past `size`, so growing the block later with
+/// HEAP_ZERO_MEMORY (which zeroes from the old usable size) leaves no
+/// stale bytes between the old requested size and the new one.
+unsafe fn zero_slack(p: *mut c_void, size: usize) {
+    if !p.is_null() {
+        let usable = sys::malloc_usable_size(p);
+        if usable > size {
+            std::ptr::write_bytes((p as *mut u8).add(size), 0, usable - size);
+        }
+    }
+}
+
 extern "win64" fn HeapAlloc(_heap: Handle, flags: u32, size: usize) -> *mut c_void {
     let p = unsafe {
         if flags & HEAP_ZERO_MEMORY != 0 {
             sys::calloc(1, size.max(1))
         } else {
-            sys::malloc(size.max(1))
+            let p = sys::malloc(size.max(1));
+            zero_slack(p, size);
+            p
         }
     };
     if p.is_null() {
@@ -247,8 +261,11 @@ extern "win64" fn HeapReAlloc(_heap: Handle, flags: u32, p: *mut c_void, size: u
     let n = unsafe { sys::realloc(p, size.max(1)) };
     if n.is_null() {
         set_error(ERROR_NOT_ENOUGH_MEMORY);
-    } else if flags & HEAP_ZERO_MEMORY != 0 && size > old {
-        unsafe { std::ptr::write_bytes((n as *mut u8).add(old), 0, size - old) };
+    } else {
+        if flags & HEAP_ZERO_MEMORY != 0 && size > old {
+            unsafe { std::ptr::write_bytes((n as *mut u8).add(old), 0, size - old) };
+        }
+        unsafe { zero_slack(n, size) };
     }
     n
 }
@@ -303,7 +320,9 @@ extern "win64" fn VirtualAlloc(addr: *mut c_void, size: usize, kind: u32, protec
 
     // Committing pages inside an existing reservation.
     if !addr.is_null() && kind & MEM_RESERVE == 0 {
+        // Every page the range touches, even when `addr` isn't page-aligned.
         let base = (addr as usize) & !0xfff;
+        let size = page_round(addr as usize + size) - base;
         if unsafe { sys::mprotect(base as *mut c_void, size, prot) } != 0 {
             set_error(ERROR_INVALID_PARAMETER);
             return std::ptr::null_mut();
@@ -342,7 +361,26 @@ extern "win64" fn VirtualFree(addr: *mut c_void, size: usize, kind: u32) -> BOOL
         unsafe { sys::munmap(addr, len) };
         TRUE
     } else if kind & MEM_DECOMMIT != 0 {
-        unsafe { sys::mprotect(addr, page_round(size), sys::PROT_NONE) };
+        let base = (addr as usize) & !0xfff;
+        // Size 0 decommits the whole reservation starting at `addr`.
+        let len = if size == 0 {
+            RESERVATIONS
+                .lock()
+                .unwrap()
+                .as_ref()
+                .and_then(|m| m.get(&base).copied())
+                .unwrap_or(0)
+        } else {
+            page_round(addr as usize + size) - base
+        };
+        extern "C" {
+            fn madvise(addr: *mut c_void, len: usize, advice: i32) -> i32;
+        }
+        unsafe {
+            sys::mprotect(base as *mut c_void, len, sys::PROT_NONE);
+            // Recommitted pages read as zero, and the memory goes back to the OS.
+            madvise(base as *mut c_void, len, 4); // MADV_DONTNEED
+        }
         TRUE
     } else {
         set_error(ERROR_INVALID_PARAMETER);

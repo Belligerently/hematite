@@ -215,6 +215,10 @@ unsafe extern "win64" fn _close(fd: i32) -> i32 {
     errno_of(libc::close(fd))
 }
 unsafe extern "win64" fn _filelengthi64(fd: i32) -> i64 {
+    if fd < 0 {
+        set_errno(9); // EBADF
+        return -1;
+    }
     let f = std::mem::ManuallyDrop::new(<std::fs::File as std::os::fd::FromRawFd>::from_raw_fd(fd));
     match f.metadata() {
         Ok(m) if fd >= 0 => m.len() as i64,
@@ -329,7 +333,7 @@ unsafe fn chmod(path: CString, pmode: i32) -> i32 {
     match result {
         Ok(()) => 0,
         Err(e) => {
-            set_errno(e.raw_os_error().unwrap_or(2));
+            set_errno(super::from_host_errno(e.raw_os_error().unwrap_or(2)));
             -1
         }
     }
@@ -679,24 +683,28 @@ unsafe extern "win64" fn _ftime64(out: *mut u8) {
     out.add(10).cast::<i16>().write_unaligned(0);
     out.add(12).cast::<i16>().write_unaligned(0);
 }
-/// A fresh temporary file name, in `buf` or a static buffer.
+/// A fresh temporary file name, in `buf` or a static buffer. msvcrt's
+/// `L_tmpnam` is 14, so names are `\tmp\h` plus 7 base-36 digits: 13
+/// characters and the NUL (`\tmp` is the host's /tmp).
 unsafe extern "win64" fn tmpnam(buf: *mut c_char) -> *mut c_char {
-    static mut STATIC: [u8; 260] = [0; 260];
-    static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    static mut STATIC: [u8; 14] = [0; 14];
+    static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let name = format!(
-        "{}/hematite-{}-{n}.tmp\0",
-        std::env::temp_dir().display(),
-        std::process::id()
-    );
+    let mut v = ((std::process::id() as u64) << 16 | (n & 0xffff)) % 36u64.pow(7);
+    let mut digits = [b'0'; 7];
+    for d in digits.iter_mut().rev() {
+        *d = b"0123456789abcdefghijklmnopqrstuvwxyz"[(v % 36) as usize];
+        v /= 36;
+    }
+    let mut name = br"\tmp\h".to_vec();
+    name.extend_from_slice(&digits);
+    name.push(0);
     let dst = if buf.is_null() {
         std::ptr::addr_of_mut!(STATIC) as *mut c_char
     } else {
         buf
     };
-    let len = name.len().min(260);
-    std::ptr::copy_nonoverlapping(name.as_ptr(), dst.cast(), len);
-    *dst.add(len - 1) = 0;
+    std::ptr::copy_nonoverlapping(name.as_ptr(), dst.cast(), name.len());
     dst
 }
 
@@ -974,6 +982,16 @@ pub fn getenv(name: &str) -> Option<*const c_char> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tmpnam_fits_l_tmpnam() {
+        let mut buf = [0x55u8; 16];
+        unsafe { tmpnam(buf.as_mut_ptr().cast()) };
+        let len = buf.iter().position(|&b| b == 0).unwrap();
+        assert!(len < 14, "{len}");
+        assert_eq!(&buf[14..], &[0x55, 0x55]);
+        assert!(buf.starts_with(br"\tmp\h"));
+    }
 
     #[test]
     fn wildcards() {

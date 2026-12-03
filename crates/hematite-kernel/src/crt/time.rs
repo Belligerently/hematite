@@ -130,6 +130,15 @@ pub unsafe extern "win64" fn crt_strftime(buf: *mut c_char, max: usize, fmt: *co
         i += 1;
     }
     converted.push(0);
-    let h = host(&*tm);
+    // Fill in the zone (for %z and %Z) the way the host has it at this time.
+    let mut h = host(&*tm);
+    let mut probe = h;
+    probe.f[8] = -1; // let mktime decide whether DST applies
+    let t = mktime(&mut probe);
+    let mut local = h;
+    if !localtime_r(&t, &mut local).is_null() {
+        h.gmtoff = local.gmtoff;
+        h.zone = local.zone;
+    }
     strftime(buf, max, converted.as_ptr().cast(), &h)
 }

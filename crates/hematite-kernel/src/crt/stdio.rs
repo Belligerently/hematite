@@ -33,6 +33,8 @@ enum Backing {
 
 pub struct Stream {
     backing: Backing,
+    /// Text mode (fopen without "b"): CR LF reads as LF, as with MSVC.
+    text: bool,
     eof: bool,
     error: bool,
     unget: Vec<u8>,
@@ -44,6 +46,7 @@ impl Stream {
     fn new(backing: Backing) -> Stream {
         Stream {
             backing,
+            text: false,
             eof: false,
             error: false,
             unget: Vec::new(),
@@ -99,6 +102,18 @@ impl Stream {
     }
 
     pub fn getc(&mut self) -> Option<u8> {
+        let c = self.getc_raw()?;
+        if self.text && c == b'\r' {
+            match self.getc_raw() {
+                Some(b'\n') => return Some(b'\n'),
+                Some(other) => self.unget.push(other),
+                None => {}
+            }
+        }
+        Some(c)
+    }
+
+    fn getc_raw(&mut self) -> Option<u8> {
         if let Some(c) = self.unget.pop() {
             return Some(c);
         }
@@ -111,6 +126,19 @@ impl Stream {
     }
 
     pub fn read(&mut self, out: &mut [u8]) -> usize {
+        if self.text {
+            let mut n = 0;
+            while n < out.len() {
+                match self.getc() {
+                    Some(c) => {
+                        out[n] = c;
+                        n += 1;
+                    }
+                    None => break,
+                }
+            }
+            return n;
+        }
         let mut n = 0;
         while n < out.len() {
             if let Some(c) = self.unget.pop() {
@@ -269,9 +297,17 @@ pub fn open(path: &str, mode: &str) -> usize {
         }
     }
     match o.open(host_path(path)) {
-        Ok(f) => from_file(f),
+        Ok(f) => {
+            let fp = from_file(f);
+            if !mode.contains('b') {
+                if let Some(s) = stream(fp) {
+                    s.lock().unwrap_or_else(|e| e.into_inner()).text = true;
+                }
+            }
+            fp
+        }
         Err(e) => {
-            set_errno(e.raw_os_error().unwrap_or(2));
+            set_errno(super::from_host_errno(e.raw_os_error().unwrap_or(2)));
             0
         }
     }
@@ -381,6 +417,10 @@ pub unsafe fn vsnprintf(buf: *mut u8, size: usize, fmt: *const c_char, args: &mu
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf, size - 1);
         *buf.add(size - 1) = 0;
         bytes.len() as i32
+    } else if bytes.len() == size {
+        // MSVC's _snprintf: an exact fit is not truncation (no terminator).
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf, size);
+        size as i32
     } else {
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf, size);
         -1

@@ -66,7 +66,6 @@ pub(crate) mod libc {
         pub fn unlink(p: *const c_char) -> c_int;
         pub fn rename(a: *const c_char, b: *const c_char) -> c_int;
         pub fn time(t: *mut i64) -> i64;
-        pub fn clock() -> c_long;
         pub fn __errno_location() -> *mut c_int;
     }
 }
@@ -712,7 +711,65 @@ extern "win64" fn _errno() -> *mut i32 {
 
 /// Copy the host errno into the guest's after a libc call.
 pub(super) fn sync_errno() {
-    set_errno(unsafe { *libc::__errno_location() });
+    set_errno(from_host_errno(unsafe { *libc::__errno_location() }));
+}
+
+/// Linux errno values to MSVC's: they agree below 35 (EDOM, ERANGE and
+/// lower); above, MSVC has its own numbers, including its POSIX
+/// supplement (100+) for sockets.
+pub fn from_host_errno(e: i32) -> i32 {
+    match e {
+        0..=34 => e,
+        35 => 36,   // EDEADLK
+        36 => 38,   // ENAMETOOLONG
+        37 => 39,   // ENOLCK
+        38 => 40,   // ENOSYS
+        39 => 41,   // ENOTEMPTY
+        84 => 42,   // EILSEQ
+        75 => 132,  // EOVERFLOW
+        95 => 130,  // EOPNOTSUPP
+        97 => 102,  // EAFNOSUPPORT
+        98 => 100,  // EADDRINUSE
+        99 => 101,  // EADDRNOTAVAIL
+        103 => 106, // ECONNABORTED
+        104 => 108, // ECONNRESET
+        106 => 113, // EISCONN
+        107 => 126, // ENOTCONN
+        110 => 138, // ETIMEDOUT
+        111 => 107, // ECONNREFUSED
+        114 => 103, // EALREADY
+        115 => 112, // EINPROGRESS
+        125 => 105, // ECANCELED
+        _ => 22,    // EINVAL: no MSVC equivalent
+    }
+}
+
+/// MSVC errno values back to Linux's (for messages from the host libc).
+fn to_host_errno(e: i32) -> i32 {
+    match e {
+        0..=34 => e,
+        36 => 35,
+        38 => 36,
+        39 => 37,
+        40 => 38,
+        41 => 39,
+        42 => 84,
+        132 => 75,
+        130 => 95,
+        102 => 97,
+        100 => 98,
+        101 => 99,
+        106 => 103,
+        108 => 104,
+        113 => 106,
+        126 => 107,
+        138 => 110,
+        107 => 111,
+        103 => 114,
+        112 => 115,
+        105 => 125,
+        _ => e,
+    }
 }
 
 // ------------------------------------------------------------------ locale
@@ -1180,7 +1237,7 @@ extern "win64" fn strerror(e: i32) -> *const c_char {
     let m = g.get_or_insert_with(HashMap::new);
     m.entry(e)
         .or_insert_with(|| {
-            let msg = std::io::Error::from_raw_os_error(e).to_string();
+            let msg = std::io::Error::from_raw_os_error(to_host_errno(e)).to_string();
             let msg = msg.split(" (os error").next().unwrap_or(&msg).to_string();
             CString::new(msg).unwrap_or_default()
         })
@@ -1194,17 +1251,35 @@ unsafe extern "win64" fn getenv(name: *const c_char) -> *const c_char {
     posix::getenv(&stdio::cstr(name)).unwrap_or(std::ptr::null())
 }
 
+/// In-place heapsort on the guest's array. Unlike `slice::sort_by` it can't
+/// panic (and abort) when the guest's comparator isn't a total order.
 unsafe extern "win64" fn qsort(base: *mut u8, n: usize, size: usize, cmp: usize) {
     if n < 2 || size == 0 {
         return;
     }
     let cmp: extern "win64" fn(*const u8, *const u8) -> i32 = std::mem::transmute(cmp);
-    let mut items: Vec<Vec<u8>> = (0..n)
-        .map(|i| std::slice::from_raw_parts(base.add(i * size), size).to_vec())
-        .collect();
-    items.sort_by(|a, b| cmp(a.as_ptr(), b.as_ptr()).cmp(&0));
-    for (i, item) in items.iter().enumerate() {
-        std::ptr::copy_nonoverlapping(item.as_ptr(), base.add(i * size), size);
+    let at = |i: usize| base.add(i * size);
+    let swap = |i: usize, j: usize| std::ptr::swap_nonoverlapping(at(i), at(j), size);
+    let sift = |mut root: usize, end: usize| loop {
+        let mut child = 2 * root + 1;
+        if child >= end {
+            break;
+        }
+        if child + 1 < end && cmp(at(child), at(child + 1)) < 0 {
+            child += 1;
+        }
+        if cmp(at(root), at(child)) >= 0 {
+            break;
+        }
+        swap(root, child);
+        root = child;
+    };
+    for start in (0..n / 2).rev() {
+        sift(start, n);
+    }
+    for end in (1..n).rev() {
+        swap(0, end);
+        sift(0, end);
     }
 }
 
@@ -1243,8 +1318,12 @@ unsafe extern "win64" fn _time32(t: *mut i32) -> i32 {
     v
 }
 /// MSVC's CLOCKS_PER_SEC is 1000.
+/// Wall-clock milliseconds since the process started (MSVC's clock() is
+/// elapsed time, not CPU time).
 extern "win64" fn clock() -> i32 {
-    (unsafe { libc::clock() } / 1000) as i32
+    static START: OnceLock<u64> = OnceLock::new();
+    let start = *START.get_or_init(crate::sys::monotonic_ns);
+    ((crate::sys::monotonic_ns() - start) / 1_000_000) as i32
 }
 
 // ------------------------------------------------------------------ misc runtime
@@ -1789,6 +1868,13 @@ unsafe extern "win64" fn _fdopen(fd: i32, _mode: *const c_char) -> usize {
         set_errno(9);
         return 0;
     }
+    // The standard descriptors stay the host's: the stream gets a copy, so
+    // fclose doesn't close the host's stdout.
+    let fd = if fd < 3 { crate::sys::dup(fd) } else { fd };
+    if fd < 0 {
+        sync_errno();
+        return 0;
+    }
     stdio::from_file(std::fs::File::from_raw_fd(fd))
 }
 unsafe extern "win64" fn _wfsopen(path: *const u16, mode: *const u16, _share: i32) -> usize {
@@ -1804,6 +1890,10 @@ unsafe extern "win64" fn _fsopen(path: *const c_char, mode: *const c_char, _shar
 /// gid at 0..14, rdev at 16, then 64-bit size and three 64-bit times.
 pub(super) unsafe fn fstat_into(fd: i32, out: *mut u8, wide_times: bool) -> i32 {
     use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+    if fd < 0 || out.is_null() {
+        set_errno(9); // EBADF
+        return -1;
+    }
     let f = std::mem::ManuallyDrop::new(<std::fs::File as std::os::fd::FromRawFd>::from_raw_fd(fd));
     let m = match f.metadata() {
         Ok(m) => m,

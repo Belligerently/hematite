@@ -107,6 +107,8 @@ fn io_error(e: &std::io::Error) -> u32 {
 }
 
 fn create(path: &str, access: u32, disposition: u32) -> Handle {
+    let host = host_path(path);
+    let existed = std::path::Path::new(&host).exists();
     let mut o = OpenOptions::new();
     o.read(access & GENERIC_READ != 0 || access == 0)
         .write(access & GENERIC_WRITE != 0);
@@ -119,7 +121,11 @@ fn create(path: &str, access: u32, disposition: u32) -> Handle {
         }
         OPEN_EXISTING => {}
         OPEN_ALWAYS => {
-            o.write(true).create(true);
+            // Write access only when the file has to be created: a read-only
+            // file opens for reading, as on Windows.
+            if !existed {
+                o.write(true).create(true);
+            }
         }
         TRUNCATE_EXISTING => {
             o.write(true).truncate(true);
@@ -129,8 +135,14 @@ fn create(path: &str, access: u32, disposition: u32) -> Handle {
             return INVALID_HANDLE_VALUE;
         }
     }
-    match o.open(host_path(path)) {
-        Ok(f) => handles::insert(Object::File(Arc::new(OpenFile { file: Mutex::new(f) }))),
+    match o.open(&host) {
+        Ok(f) => {
+            // OPEN_ALWAYS and CREATE_ALWAYS say whether the file was there.
+            if matches!(disposition, OPEN_ALWAYS | CREATE_ALWAYS) {
+                set_error(if existed { 183 } else { 0 }); // ERROR_ALREADY_EXISTS
+            }
+            handles::insert(Object::File(Arc::new(OpenFile { file: Mutex::new(f) })))
+        }
         Err(e) => {
             set_error(io_error(&e));
             INVALID_HANDLE_VALUE
@@ -172,8 +184,33 @@ fn file_of(h: Handle) -> Option<Arc<OpenFile>> {
     .flatten()
 }
 
-unsafe extern "win64" fn ReadFile(h: Handle, buf: *mut u8, len: u32, read: *mut u32, _ov: usize) -> BOOL {
-    let out = std::slice::from_raw_parts_mut(buf, len as usize);
+/// The file offset an OVERLAPPED asks for (`Offset`/`OffsetHigh` at 16/20).
+unsafe fn overlapped_offset(ov: usize) -> Option<u64> {
+    if ov == 0 {
+        return None;
+    }
+    let lo = ((ov + 16) as *const u32).read_unaligned() as u64;
+    let hi = ((ov + 20) as *const u32).read_unaligned() as u64;
+    Some(hi << 32 | lo)
+}
+/// Record a completed transfer in the OVERLAPPED (`Internal`, `InternalHigh`).
+unsafe fn complete_overlapped(ov: usize, n: usize) {
+    if ov != 0 {
+        (ov as *mut u64).write_unaligned(0);
+        ((ov + 8) as *mut u64).write_unaligned(n as u64);
+    }
+}
+
+unsafe extern "win64" fn ReadFile(h: Handle, buf: *mut u8, len: u32, read: *mut u32, ov: usize) -> BOOL {
+    if buf.is_null() && len > 0 {
+        set_error(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    let out: &mut [u8] = if len == 0 {
+        &mut []
+    } else {
+        std::slice::from_raw_parts_mut(buf, len as usize)
+    };
     let n = if let Some(fd) = handles::std_fd_of(h) {
         let n = sys::read(fd, buf.cast(), len as usize);
         if n < 0 {
@@ -182,7 +219,13 @@ unsafe extern "win64" fn ReadFile(h: Handle, buf: *mut u8, len: u32, read: *mut 
         }
         n as usize
     } else if let Some(f) = file_of(h) {
-        match f.file.lock().unwrap_or_else(|e| e.into_inner()).read(out) {
+        let file = f.file.lock().unwrap_or_else(|e| e.into_inner());
+        // With an OVERLAPPED, a synchronous handle reads at its offset.
+        let r = match overlapped_offset(ov) {
+            Some(off) => std::os::unix::fs::FileExt::read_at(&*file, out, off),
+            None => (&*file).read(out),
+        };
+        match r {
             Ok(n) => n,
             Err(e) => {
                 set_error(io_error(&e));
@@ -196,11 +239,20 @@ unsafe extern "win64" fn ReadFile(h: Handle, buf: *mut u8, len: u32, read: *mut 
     if !read.is_null() {
         *read = n as u32;
     }
+    complete_overlapped(ov, n);
     TRUE
 }
 
-unsafe extern "win64" fn WriteFile(h: Handle, buf: *const u8, len: u32, written: *mut u32, _ov: usize) -> BOOL {
-    let data = std::slice::from_raw_parts(buf, len as usize);
+unsafe extern "win64" fn WriteFile(h: Handle, buf: *const u8, len: u32, written: *mut u32, ov: usize) -> BOOL {
+    if buf.is_null() && len > 0 {
+        set_error(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    let data: &[u8] = if len == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(buf, len as usize)
+    };
     let n = if let Some(fd) = handles::std_fd_of(h) {
         let n = sys::write(fd, buf.cast(), len as usize);
         if n < 0 {
@@ -209,7 +261,17 @@ unsafe extern "win64" fn WriteFile(h: Handle, buf: *const u8, len: u32, written:
         }
         n as usize
     } else if let Some(f) = file_of(h) {
-        match f.file.lock().unwrap_or_else(|e| e.into_inner()).write(data) {
+        let file = f.file.lock().unwrap_or_else(|e| e.into_inner());
+        // An offset of all ones means "append".
+        let r = match overlapped_offset(ov) {
+            None => (&*file).write(data),
+            Some(u64::MAX) => {
+                let end = file.metadata().map(|m| m.len()).unwrap_or(0);
+                std::os::unix::fs::FileExt::write_at(&*file, data, end)
+            }
+            Some(off) => std::os::unix::fs::FileExt::write_at(&*file, data, off),
+        };
+        match r {
             Ok(n) => n,
             Err(e) => {
                 set_error(io_error(&e));
@@ -223,6 +285,7 @@ unsafe extern "win64" fn WriteFile(h: Handle, buf: *const u8, len: u32, written:
     if !written.is_null() {
         *written = n as u32;
     }
+    complete_overlapped(ov, n);
     TRUE
 }
 
