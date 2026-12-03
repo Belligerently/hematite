@@ -512,11 +512,13 @@ unsafe fn virtual_unwind(
             if pc >= begin && pc < begin + prolog_size as u64 {
                 prolog_offset = (pc - begin) as u32;
             }
-            if flags as u32 & kind != 0 && flags & UNW_FLAG_CHAININFO == 0 {
-                let after = codes.add(((count + 1) & !1) * 2);
-                let rva = (after as *const u32).read_unaligned();
-                handler = Some((base + rva as u64, after.add(4)));
-            }
+        }
+        // The handler lives in the last info of a chain (the parent, without
+        // UNW_FLAG_CHAININFO): chained fragments of a function share it.
+        if flags as u32 & kind != 0 && flags & UNW_FLAG_CHAININFO == 0 {
+            let after = codes.add(((count + 1) & !1) * 2);
+            let rva = (after as *const u32).read_unaligned();
+            handler = Some((base + rva as u64, after.add(4)));
         }
 
         let slot = |i: usize| -> (u8, u8, u8) {

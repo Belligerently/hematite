@@ -191,6 +191,11 @@ thread_local! {
     static CAUGHT: RefCell<Vec<Caught>> = const { RefCell::new(Vec::new()) };
     static CURRENT: Cell<[usize; 2]> = const { Cell::new([0; 2]) };
     static UNCAUGHT: Cell<i32> = const { Cell::new(0) };
+    /// FH4: catches an exception left (by `throw;` or a new throw) whose
+    /// parent frame hasn't been unwound yet: (frame, its unwind state).
+    /// The try block's own objects were destroyed when the catch began, so
+    /// the parent must unwind from here, not from the call site again.
+    static LEFT_CATCHES: RefCell<Vec<(u64, i32)>> = const { RefCell::new(Vec::new()) };
 }
 
 fn update_current() {
@@ -363,12 +368,24 @@ unsafe fn start_catch(rec: *mut ExceptionRecord, ctx: *mut Context, control_pc: 
 /// phase (FH4 frames keep no unwind-help slot): `None` if no catch of
 /// that frame is running.
 fn running_catch_state(frame: u64, unwinding: bool) -> Option<i32> {
-    CAUGHT.with(|c| {
+    let running = CAUGHT.with(|c| {
         c.borrow()
             .iter()
             .rev()
             .find(|e| e.state_frame == frame && frame != 0)
             .map(|e| if unwinding { e.unwind_state } else { e.search_state })
+    });
+    if running.is_some() || !unwinding || frame == 0 {
+        return running;
+    }
+    // A catch of this frame was just left: unwind from its state. This frame
+    // is being unwound now, so its entry (and any of frames inside it, at
+    // lower addresses) is done with.
+    LEFT_CATCHES.with(|l| {
+        let mut l = l.borrow_mut();
+        let found = l.iter().rev().find(|(f, _)| *f == frame).map(|&(_, s)| s);
+        l.retain(|(f, _)| *f > frame);
+        found
     })
 }
 
@@ -384,6 +401,9 @@ unsafe fn abandon_catch(rec: &ExceptionRecord) {
     };
     if let Some(entry) = CAUGHT.with(|c| c.borrow_mut().pop()) {
         update_current();
+        if entry.state_frame != 0 {
+            LEFT_CATCHES.with(|l| l.borrow_mut().push((entry.state_frame, entry.unwind_state)));
+        }
         if in_flight != Some(entry.record.info[1]) {
             destroy_if_unused(&entry.record);
         }

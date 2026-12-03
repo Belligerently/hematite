@@ -38,6 +38,17 @@ struct Action {
     handler: Mutex<(u64, bool)>,
 }
 
+/// A handler set but never invoked (the action never finished) is released
+/// with the action.
+impl Drop for Action {
+    fn drop(&mut self) {
+        let h = self.handler.get_mut().unwrap_or_else(|e| e.into_inner()).0;
+        if h != 0 {
+            unsafe { guest_release(h) };
+        }
+    }
+}
+
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 
 macro_rules! p {
@@ -101,13 +112,17 @@ unsafe fn default_iface(this: u64) -> u64 {
 pub(crate) unsafe fn complete(this: u64, hr: HRESULT) {
     let a = action(this);
     let status = if hr >= 0 { COMPLETED } else { ERROR };
+    if a.status.load(Ordering::Acquire) != STARTED {
+        return; // already canceled
+    }
+    // The error code first: a thread that sees the new status must see it.
+    a.error.store(hr, Ordering::Release);
     if a.status
         .compare_exchange(STARTED, status, Ordering::AcqRel, Ordering::Acquire)
         .is_err()
     {
-        return; // already canceled
+        return; // canceled meanwhile
     }
-    a.error.store(hr, Ordering::Release);
     com::trace!("async action {} completed with {:#010x}", a.id, hr as u32);
     notify(this);
 }
@@ -126,6 +141,16 @@ unsafe fn notify(this: u64) {
     let invoke: unsafe extern "win64" fn(u64, u64, u32) -> HRESULT =
         std::mem::transmute(*(*(handler as *const *const usize)).add(3));
     invoke(handler, default_iface(this), a.status.load(Ordering::Acquire));
+    // Invoked once: drop our reference (and whatever the handler captured).
+    let h = std::mem::take(&mut a.handler.lock().unwrap_or_else(|e| e.into_inner()).0);
+    if h != 0 {
+        guest_release(h);
+    }
+}
+
+unsafe fn guest_release(p: u64) {
+    let f: unsafe extern "win64" fn(u64) -> u32 = std::mem::transmute(*(*(p as *const *const usize)).add(2));
+    f(p);
 }
 
 unsafe fn guest_add_ref(p: u64) {
