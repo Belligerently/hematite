@@ -241,6 +241,7 @@ unsafe extern "win64" fn _close(fd: i32) -> i32 {
     if (0..3).contains(&fd) {
         return 0;
     }
+    let _ops = super::FD_OPS.lock().unwrap_or_else(|e| e.into_inner());
     let owned = super::osf_take(fd);
     let r = errno_of(libc::close(fd));
     super::osf_close(owned);
@@ -936,6 +937,7 @@ unsafe extern "win64" fn _dup2(from: i32, to: i32) -> i32 {
     // Untracked before the call so the number can't be re-registered by
     // another thread in between; given back if the call fails (`to` is
     // then still open).
+    let _ops = super::FD_OPS.lock().unwrap_or_else(|e| e.into_inner());
     let owned = super::osf_take(to);
     if dup2(from, to) < 0 {
         sync_errno();

@@ -355,7 +355,21 @@ pub fn reopen(fp: usize, path: &str, mode: &str) -> bool {
     let Some(map) = g.as_mut() else { return false };
     let Some(stream) = map.remove(&new) else { return false };
     if let Some(old) = map.insert(fp, stream) {
+        drop(g);
+        // The old stream closes like fclose: flushed, and the Win32 handle
+        // its descriptor owned (an _fdopen of _open_osfhandle) closed too.
+        let fd = {
+            use std::os::fd::AsRawFd;
+            match &old.lock().unwrap_or_else(|e| e.into_inner()).backing {
+                Backing::File(f) => Some(f.as_raw_fd()),
+                Backing::Std(_) => None,
+            }
+        };
+        let _ops = super::FD_OPS.lock().unwrap_or_else(|e| e.into_inner());
+        let owned = fd.and_then(super::osf_take);
         old.lock().unwrap_or_else(|e| e.into_inner()).flush();
+        drop(old);
+        super::osf_close(owned);
     }
     true
 }
@@ -376,6 +390,7 @@ pub fn close(fp: usize) -> bool {
             };
             // Untrack before the descriptor closes, so its number can't be
             // reused and re-registered in between.
+            let _ops = super::FD_OPS.lock().unwrap_or_else(|e| e.into_inner());
             let owned = fd.and_then(super::osf_take);
             let ok = s.lock().unwrap_or_else(|e| e.into_inner()).flush();
             drop(s); // closes the descriptor (the last reference)
