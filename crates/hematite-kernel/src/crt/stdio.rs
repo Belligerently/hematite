@@ -365,8 +365,10 @@ pub fn reopen(fp: usize, path: &str, mode: &str) -> bool {
                 Backing::Std(_) => None,
             }
         };
-        let _ops = super::FD_OPS.lock().unwrap_or_else(|e| e.into_inner());
-        let owned = fd.and_then(super::osf_take);
+        let owned = fd.and_then(|fd| {
+            let _ops = super::FD_OPS.lock().unwrap_or_else(|e| e.into_inner());
+            super::osf_take(fd)
+        });
         old.lock().unwrap_or_else(|e| e.into_inner()).flush();
         drop(old);
         super::osf_close(owned);
@@ -389,9 +391,14 @@ pub fn close(fp: usize) -> bool {
                 }
             };
             // Untrack before the descriptor closes, so its number can't be
-            // reused and re-registered in between.
-            let _ops = super::FD_OPS.lock().unwrap_or_else(|e| e.into_inner());
-            let owned = fd.and_then(super::osf_take);
+            // reused and re-registered in between. Only the untracking takes
+            // the descriptor lock: the descriptor stays open (its number
+            // taken) until the stream is dropped, and flushing it may wait on
+            // another thread's I/O.
+            let owned = fd.and_then(|fd| {
+                let _ops = super::FD_OPS.lock().unwrap_or_else(|e| e.into_inner());
+                super::osf_take(fd)
+            });
             let ok = s.lock().unwrap_or_else(|e| e.into_inner()).flush();
             drop(s); // closes the descriptor (the last reference)
             super::osf_close(owned);
