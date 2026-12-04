@@ -1,5 +1,5 @@
 go=true
-reason=releasing 2026.12.3 (v2026.12.2)
-version=2026.12.3
-next=2026.12.4
-prev=v2026.12.2
+reason=releasing 2026.12.4 (v2026.12.3)
+version=2026.12.4
+next=2026.12.5
+prev=v2026.12.3
