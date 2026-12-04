@@ -22,6 +22,12 @@
 </p>
 
 <p align="center">
+  <img src="docs/images/screenshot-games.png" alt="Three games running in RetroArch's cores under Hematite: Mr.Boom's title screen, Anarch's 3D first-person view and a game of 2048" width="100%">
+  <br>
+  <sub>Games in RetroArch's libretro cores, at full speed with sound: Mr.Boom (MIT), Anarch (CC0) and 2048 (public domain).</sub>
+</p>
+
+<p align="center">
   <img src="docs/images/screenshot-library-dark.png" alt="Hematite's library with Hello Homebrew and RetroArch" width="49%">
   <img src="docs/images/screenshot-title-page.png" alt="RetroArch's title page: compatibility, play history and title settings" width="49%">
 </p>
